@@ -21,7 +21,7 @@ import java.io.FileOutputStream
 /**
  * 곡 저장(오프라인 재생).
  * - 원본 오디오 스트림(m4a/webm)을 그대로 받아 저장하므로 음질 손실이 없다.
- * - Android 10+ : 공용 '음악/YTAudio' 폴더(MediaStore) → 다른 음악 앱에서도 보이고 앱을 지워도 남는다.
+ * - Android 10+ : 공용 '음악/MyMy' 폴더(MediaStore) → 다른 음악 앱에서도 보이고 앱을 지워도 남는다.
  * - Android 8~9 : 앱 전용 음악 폴더.
  * - 저장된 곡은 재생할 때 자동으로 로컬 파일을 쓴다.
  */
@@ -200,8 +200,8 @@ object Downloads {
                 put(MediaStore.Audio.Media.MIME_TYPE, src.mime)
                 put(MediaStore.Audio.Media.TITLE, t.title)
                 put(MediaStore.Audio.Media.ARTIST, t.channel)
-                put(MediaStore.Audio.Media.ALBUM, "YT Audio")
-                put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/YTAudio")
+                put(MediaStore.Audio.Media.ALBUM, "MyMy")
+                put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/MyMy")
                 put(MediaStore.Audio.Media.IS_PENDING, 1)
             }
             val col = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -217,7 +217,7 @@ object Downloads {
             }
             return uri
         }
-        val dir = File(ctx.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "YTAudio").apply { mkdirs() }
+        val dir = File(ctx.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "MyMy").apply { mkdirs() }
         var f = File(dir, name)
         var i = 1
         while (f.exists()) f = File(dir, name.substringBeforeLast('.') + " ($i)." + src.ext).also { i++ }

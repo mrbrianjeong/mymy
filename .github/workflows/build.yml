@@ -39,19 +39,19 @@ jobs:
         run: gradle :app:assembleRelease --no-daemon --stacktrace
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk YTAudio.apk
+        run: cp app/build/outputs/apk/release/app-release.apk MyMy.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: YTAudio-apk
-          path: YTAudio.apk
+          name: MyMy-apk
+          path: MyMy.apk
 
       - name: Publish to 'latest' release (휴대폰에서 바로 받기용)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest YTAudio.apk --title "YT Audio (최신 빌드 #${{ github.run_number }})" \
+          gh release create latest MyMy.apk --title "MyMy (최신 빌드 #${{ github.run_number }})" \
             --notes "커밋 ${{ github.sha }} 에서 자동 빌드된 APK" --target ${{ github.sha }}
 
       - name: YouTube extraction probe (데이터센터 IP라 봇 차단될 수 있음)

@@ -114,7 +114,7 @@ class AppState(private val scope: CoroutineScope, private val snackbar: Snackbar
     var loading by mutableStateOf(false)
     var results by mutableStateOf(listOf<Track>())
     var resultsTitle by mutableStateOf("")
-    var message by mutableStateOf<String?>("커버곡이나 노래를 검색해 보세요.\n유튜브 앱에서 '공유 → YT Audio'를 눌러도 됩니다.")
+    var message by mutableStateOf<String?>("커버곡이나 노래를 검색해 보세요.\n유튜브 앱에서 '공유 → MyMy'를 눌러도 됩니다.")
     var tab by mutableIntStateOf(0)
 
     var queue by mutableStateOf(listOf<Track>())
@@ -534,7 +534,7 @@ fun SavedView(s: AppState) {
     val active = Downloads.progress.size
     if (items.isEmpty() && active == 0) {
         Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
-            Text("저장된 곡이 없습니다.\n곡 옆의 ⬇ 버튼을 누르면 휴대폰에 저장되고,\n데이터 없이 재생할 수 있습니다.\n\n✂ 버튼으로 원하는 구간만 잘라 저장할 수 있습니다.\n저장 위치: 음악/YTAudio", color = Sub, fontSize = 14.sp)
+            Text("저장된 곡이 없습니다.\n곡 옆의 ⬇ 버튼을 누르면 휴대폰에 저장되고,\n데이터 없이 재생할 수 있습니다.\n\n✂ 버튼으로 원하는 구간만 잘라 저장할 수 있습니다.\n저장 위치: 음악/MyMy", color = Sub, fontSize = 14.sp)
         }
         return
     }

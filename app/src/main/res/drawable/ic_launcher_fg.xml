@@ -1,5 +1,14 @@
+<!-- MyMy: 둥근 M과 뒤쪽의 반투명 메아리 M -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFFFFFFF"
-        android:pathData="M44,33v27.5a8,8 0,1 0,5 7.3V46.2l20,-4.3v16.6a8,8 0,1 0,5 7.3V27.5z" />
+    <group android:translateY="-2">
+        <group android:translateX="4" android:translateY="-4">
+            <path android:pathData="M37,71V41L54,60L71,41V71"
+                android:strokeColor="#FFFFFFFF" android:strokeAlpha="0.35" android:strokeWidth="8"
+                android:strokeLineCap="round" android:strokeLineJoin="round" />
+        </group>
+        <path android:pathData="M33,75V45L50,64L67,45V75"
+            android:strokeColor="#FFFFFFFF" android:strokeWidth="8"
+            android:strokeLineCap="round" android:strokeLineJoin="round" />
+    </group>
 </vector>

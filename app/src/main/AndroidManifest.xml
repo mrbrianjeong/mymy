@@ -8,7 +8,7 @@
 
     <application
         android:name=".App"
-        android:label="YT Audio"
+        android:label="MyMy"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/Theme.YTAudio"
@@ -23,7 +23,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- 유튜브 앱의 '공유' → YT Audio 로 바로 재생 -->
+            <!-- 유튜브 앱의 '공유' → MyMy 로 바로 재생 -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
