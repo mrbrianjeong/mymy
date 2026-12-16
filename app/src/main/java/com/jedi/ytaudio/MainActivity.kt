@@ -131,6 +131,7 @@ class AppState(private val scope: CoroutineScope, private val snackbar: Snackbar
     var addTarget by mutableStateOf<Track?>(null)          // '플레이리스트에 추가' 대화상자
     var saveTarget by mutableStateOf<List<Track>?>(null)   // '플레이리스트로 저장' 대화상자
     var saveDefault by mutableStateOf("")
+    var editing by mutableStateOf<Downloads.Saved?>(null)     // 구간 편집 화면
 
     private var pendingShare: String? = null
     private val listener = object : Player.Listener {
@@ -340,6 +341,7 @@ fun AppScreen(s: AppState, snackbar: SnackbarHostState) {
     }
     SaveDialog(s)
     AddToListDialog(s)
+    s.editing?.let { item -> EditorDialog(s, item) { s.editing = null } }
 }
 
 @Composable
@@ -532,7 +534,7 @@ fun SavedView(s: AppState) {
     val active = Downloads.progress.size
     if (items.isEmpty() && active == 0) {
         Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
-            Text("저장된 곡이 없습니다.\n곡 옆의 ⬇ 버튼을 누르면 휴대폰에 저장되고,\n데이터 없이 재생할 수 있습니다.\n\n저장 위치: 음악/YTAudio", color = Sub, fontSize = 14.sp)
+            Text("저장된 곡이 없습니다.\n곡 옆의 ⬇ 버튼을 누르면 휴대폰에 저장되고,\n데이터 없이 재생할 수 있습니다.\n\n✂ 버튼으로 원하는 구간만 잘라 저장할 수 있습니다.\n저장 위치: 음악/YTAudio", color = Sub, fontSize = 14.sp)
         }
         return
     }
@@ -552,6 +554,7 @@ fun SavedView(s: AppState) {
             var confirm by remember { mutableStateOf(false) }
             TrackRow(it.track, onClick = { s.setQueue(tracks, i) }) {
                 SmallIcon(Icons.Filled.Add, "대기열에 추가") { s.enqueue(listOf(it.track)) }
+                SmallIcon(Icons.Filled.ContentCut, "구간 편집") { s.editing = it }
                 SmallIcon(Icons.Filled.Delete, "파일 삭제") { confirm = true }
             }
             if (confirm) AlertDialog(

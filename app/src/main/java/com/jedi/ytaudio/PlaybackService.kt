@@ -44,7 +44,7 @@ class PlaybackService : MediaSessionService() {
             if (uri.host == Track.HOST) {
                 val id = uri.lastPathSegment ?: throw IllegalArgumentException("bad uri $uri")
                 val local = Downloads.localUri(id)
-                spec.withUri(local ?: Uri.parse(YouTube.audioSource(id).url))
+                spec.withUri(local ?: Uri.parse(YouTube.audioSource(id.substringBefore('~')).url))
             } else spec
         }
 

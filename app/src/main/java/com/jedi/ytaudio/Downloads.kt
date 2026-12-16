@@ -106,7 +106,7 @@ object Downloads {
         val tmp = File(ctx.cacheDir, "${t.id}.part")
         try {
             val src = download(t, tmp)
-            val uri = publish(t, tmp, src)
+            val uri = publish(t, tmp, src.ext, src.mime)
             withContext(Dispatchers.Main) {
                 saved[t.id] = Saved(t, uri.toString(), tmp.length(), System.currentTimeMillis())
                 persist()
@@ -170,7 +170,28 @@ object Downloads {
         return "$base.$ext"
     }
 
-    private fun publish(t: Track, tmp: File, src: YouTube.AudioSrc): Uri {
+    /** 구간 편집 결과(m4a)를 저장 목록에 새 항목으로 추가한다. 원본은 그대로 둔다 */
+    fun addEdited(orig: Track, label: String, file: File, durationMs: Long) {
+        scope.launch {
+            val t = Track("${orig.videoId}~${System.currentTimeMillis()}", "${orig.title} [$label]", orig.channel, durationMs / 1000)
+            try {
+                val uri = publish(t, file, "m4a", "audio/mp4")
+                val size = file.length()
+                withContext(Dispatchers.Main) {
+                    saved[t.id] = Saved(t, uri.toString(), size, System.currentTimeMillis())
+                    persist()
+                }
+                events.tryEmit("편집본 저장 완료: ${t.title}")
+            } catch (e: Exception) {
+                events.tryEmit("편집본 저장 실패: ${e.message}")
+            } finally {
+                file.delete()
+            }
+        }
+    }
+
+    private fun publish(t: Track, tmp: File, ext: String, mime: String): Uri {
+        val src = YouTube.AudioSrc("", ext, mime)
         val name = fileName(t, src.ext)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = ctx.contentResolver

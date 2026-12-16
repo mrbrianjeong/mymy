@@ -31,8 +31,11 @@ const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Geck
 
 /** 곡 하나 */
 data class Track(val id: String, val title: String, val channel: String, val duration: Long) {
-    val thumb get() = "https://i.ytimg.com/vi/$id/mqdefault.jpg"
-    val thumbHq get() = "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+    /** 편집본은 id가 "영상id~타임스탬프" 형태 */
+    val videoId get() = id.substringBefore('~')
+    val isEdit get() = id.contains('~')
+    val thumb get() = "https://i.ytimg.com/vi/$videoId/mqdefault.jpg"
+    val thumbHq get() = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
 
     fun toMediaItem(): MediaItem = MediaItem.Builder()
         .setMediaId(id)
