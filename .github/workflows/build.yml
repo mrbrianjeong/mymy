@@ -1,0 +1,59 @@
+name: Build APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Prepare signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > app/release.jks
+          else
+            echo "::warning::KEYSTORE_BASE64 secret이 없어 임시 키로 서명합니다. 이 APK는 이전 버전 위에 덮어 설치되지 않습니다."
+            keytool -genkeypair -keystore app/release.jks -storepass android -keypass android -alias ytaudio \
+              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=YT Audio"
+          fi
+
+      - name: Build release APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Rename APK
+        run: cp app/build/outputs/apk/release/app-release.apk YTAudio.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YTAudio-apk
+          path: YTAudio.apk
+
+      - name: Publish to 'latest' release (휴대폰에서 바로 받기용)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest YTAudio.apk --title "YT Audio (최신 빌드 #${{ github.run_number }})" \
+            --notes "커밋 ${{ github.sha }} 에서 자동 빌드된 APK" --target ${{ github.sha }}
+
+      - name: YouTube extraction probe (데이터센터 IP라 봇 차단될 수 있음)
+        continue-on-error: true
+        run: gradle :probe:run --no-daemon -q 2>&1 | grep PROBE || true

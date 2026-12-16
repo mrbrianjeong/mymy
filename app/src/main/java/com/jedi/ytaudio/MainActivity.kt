@@ -1,0 +1,578 @@
+package com.jedi.ytaudio
+
+import android.Manifest
+import android.content.ComponentName
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.C
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import coil.compose.AsyncImage
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val Bg = Color(0xFF111317)
+private val Panel = Color(0xFF1A1D23)
+private val Line = Color(0xFF2A2E36)
+private val Sub = Color(0xFF9AA0A6)
+private val Accent = Color(0xFFFF5C5C)
+
+class MainActivity : ComponentActivity() {
+    private val snackbar = SnackbarHostState()
+    private lateinit var state: AppState
+    private var future: ListenableFuture<MediaController>? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        state = AppState(lifecycleScope, snackbar)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+                .launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        handleIntent(intent)
+        setContent {
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = Accent, onPrimary = Color.White, background = Bg, surface = Bg,
+                    surfaceVariant = Panel, onSurface = Color(0xFFE8EAED), onSurfaceVariant = Sub,
+                    surfaceContainer = Panel, surfaceContainerHigh = Panel,
+                )
+            ) { AppScreen(state, snackbar) }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun handleIntent(i: Intent?) {
+        if (i?.action == Intent.ACTION_SEND) {
+            i.getStringExtra(Intent.EXTRA_TEXT)?.let { state.onShared(it) }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        val token = SessionToken(this, ComponentName(this, PlaybackService::class.java))
+        val f = MediaController.Builder(this, token).buildAsync()
+        future = f
+        f.addListener({ runCatching { state.attach(f.get()) } }, ContextCompat.getMainExecutor(this))
+    }
+
+    override fun onStop() {
+        state.detach()
+        future?.let { MediaController.releaseFuture(it) }
+        future = null
+        super.onStop()
+    }
+}
+
+// ───────────────────────── 상태 ─────────────────────────
+class AppState(private val scope: CoroutineScope, private val snackbar: SnackbarHostState) {
+    var controller by mutableStateOf<MediaController?>(null)
+    var query by mutableStateOf("")
+    var loading by mutableStateOf(false)
+    var results by mutableStateOf(listOf<Track>())
+    var resultsTitle by mutableStateOf("")
+    var message by mutableStateOf<String?>("커버곡이나 노래를 검색해 보세요.\n유튜브 앱에서 '공유 → YT Audio'를 눌러도 됩니다.")
+    var tab by mutableIntStateOf(0)
+
+    var queue by mutableStateOf(listOf<Track>())
+    var index by mutableIntStateOf(-1)
+    var isPlaying by mutableStateOf(false)
+    var buffering by mutableStateOf(false)
+    var position by mutableLongStateOf(0L)
+    var duration by mutableLongStateOf(0L)
+    var shuffle by mutableStateOf(false)
+    var repeat by mutableIntStateOf(Player.REPEAT_MODE_OFF)
+
+    var lists by mutableStateOf(Store.loadLists())
+    var openList by mutableStateOf<String?>(null)
+    var addTarget by mutableStateOf<Track?>(null)          // '플레이리스트에 추가' 대화상자
+    var saveTarget by mutableStateOf<List<Track>?>(null)   // '플레이리스트로 저장' 대화상자
+    var saveDefault by mutableStateOf("")
+
+    private var pendingShare: String? = null
+    private val listener = object : Player.Listener {
+        override fun onEvents(player: Player, events: Player.Events) = sync()
+    }
+
+    val current get() = queue.getOrNull(index)
+
+    fun attach(c: MediaController) {
+        controller = c
+        c.addListener(listener)
+        sync()
+        pendingShare?.let { pendingShare = null; onShared(it) }
+    }
+
+    fun detach() {
+        controller?.removeListener(listener)
+        controller = null
+    }
+
+    fun sync() {
+        val c = controller ?: return
+        queue = (0 until c.mediaItemCount).map { Track.fromMediaItem(c.getMediaItemAt(it)) }
+        index = if (c.mediaItemCount == 0) -1 else c.currentMediaItemIndex
+        isPlaying = c.isPlaying
+        buffering = c.playbackState == Player.STATE_BUFFERING
+        shuffle = c.shuffleModeEnabled
+        repeat = c.repeatMode
+        position = c.currentPosition
+        val d = c.duration
+        duration = if (d != C.TIME_UNSET && d > 0) d else (current?.duration ?: 0L) * 1000
+    }
+
+    fun toast(text: String) { scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(text) } }
+
+    // ── 검색 ──
+    fun submit() {
+        val q = query.trim()
+        if (q.isEmpty()) return
+        tab = 0; loading = true; message = null; results = emptyList()
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    val url = YouTube.findUrl(q)
+                    if (url != null) YouTube.resolve(url) else q to YouTube.search(q)
+                }
+            }.onSuccess { (title, list) ->
+                resultsTitle = title; results = list
+                if (list.isEmpty()) message = "결과가 없습니다."
+            }.onFailure { message = "불러오기 실패: ${it.message}" }
+            loading = false
+        }
+    }
+
+    fun onShared(text: String) {
+        val url = YouTube.findUrl(text) ?: return toast("유튜브 링크가 아닙니다")
+        if (controller == null) { pendingShare = text; return }
+        toast("불러오는 중…")
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { YouTube.resolve(url) } }
+                .onSuccess { (title, list) ->
+                    when {
+                        list.isEmpty() -> toast("곡이 없습니다")
+                        list.size == 1 -> playNow(list[0])
+                        else -> { results = list; resultsTitle = title; tab = 0; setQueue(list, 0) }
+                    }
+                }.onFailure { toast("실패: ${it.message}") }
+        }
+    }
+
+    // ── 재생 제어 ──
+    private fun go(c: MediaController) {
+        if (c.playbackState == Player.STATE_IDLE) c.prepare()
+        c.play()
+    }
+
+    fun playNow(t: Track) {
+        val c = controller ?: return
+        if (c.mediaItemCount == 0) c.setMediaItem(t.toMediaItem())
+        else {
+            val at = c.currentMediaItemIndex + 1
+            c.addMediaItem(at, t.toMediaItem())
+            c.seekTo(at, 0)
+        }
+        go(c)
+    }
+
+    fun setQueue(list: List<Track>, start: Int) {
+        val c = controller ?: return
+        if (list.isEmpty()) return toast("곡이 없습니다")
+        c.setMediaItems(list.map { it.toMediaItem() }, start, 0)
+        go(c)
+    }
+
+    fun enqueue(list: List<Track>) {
+        val c = controller ?: return
+        val wasEmpty = c.mediaItemCount == 0
+        c.addMediaItems(list.map { it.toMediaItem() })
+        if (wasEmpty) go(c)
+        toast("대기열에 ${list.size}곡 추가")
+    }
+
+    fun playNext(t: Track) {
+        val c = controller ?: return
+        if (c.mediaItemCount == 0) return playNow(t)
+        c.addMediaItem(c.currentMediaItemIndex + 1, t.toMediaItem())
+        toast("다음 곡으로 넣었습니다")
+    }
+
+    fun playAt(i: Int) { controller?.let { it.seekTo(i, 0); go(it) } }
+    fun removeAt(i: Int) { controller?.removeMediaItem(i) }
+    fun moveUp(i: Int) { if (i > 0) controller?.moveMediaItem(i, i - 1) }
+    fun clearQueue() { controller?.run { stop(); clearMediaItems() } }
+    fun togglePlay() {
+        val c = controller ?: return
+        if (c.mediaItemCount == 0) return toast("먼저 곡을 검색해 주세요")
+        if (c.isPlaying) c.pause() else go(c)
+    }
+    fun next() { controller?.let { if (it.hasNextMediaItem()) it.seekToNextMediaItem() else toast("대기열 끝") } }
+    fun prev() { controller?.seekToPrevious() }
+    fun seek(ms: Long) { controller?.seekTo(ms); position = ms }
+    fun toggleShuffle() { controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled; toast(if (it.shuffleModeEnabled) "셔플 켬" else "셔플 끔") } }
+    fun cycleRepeat() {
+        val c = controller ?: return
+        c.repeatMode = when (c.repeatMode) {
+            Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+            Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+            else -> Player.REPEAT_MODE_OFF
+        }
+        toast(mapOf(Player.REPEAT_MODE_OFF to "반복 끔", Player.REPEAT_MODE_ALL to "전체 반복", Player.REPEAT_MODE_ONE to "한 곡 반복")[c.repeatMode]!!)
+    }
+
+    // ── 플레이리스트 ──
+    private fun commit(m: LinkedHashMap<String, List<Track>>) { lists = m; Store.saveLists(m) }
+    private fun copy() = LinkedHashMap(lists)
+
+    fun isFav(id: String) = lists[Store.FAVORITES].orEmpty().any { it.id == id }
+    fun toggleFav(t: Track) {
+        val m = copy()
+        val f = m[Store.FAVORITES].orEmpty()
+        m[Store.FAVORITES] = if (f.any { it.id == t.id }) f.filter { it.id != t.id }.also { toast("즐겨찾기에서 뺐습니다") }
+        else (f + t).also { toast("즐겨찾기에 추가") }
+        commit(m)
+    }
+    fun addTracks(name: String, tracks: List<Track>) {
+        val m = copy()
+        val cur = m[name].orEmpty()
+        m[name] = cur + tracks.filter { t -> cur.none { it.id == t.id } }
+        commit(m); toast("'$name'에 저장했습니다")
+    }
+    fun removeFromList(name: String, i: Int) { val m = copy(); m[name] = m[name].orEmpty().filterIndexed { j, _ -> j != i }; commit(m) }
+    fun deleteList(name: String) {
+        if (name == Store.FAVORITES) return toast("즐겨찾기는 삭제할 수 없습니다")
+        val m = copy(); m.remove(name); commit(m); openList = null
+    }
+    fun askSave(tracks: List<Track>, def: String) {
+        if (tracks.isEmpty()) return toast("저장할 곡이 없습니다")
+        saveTarget = tracks; saveDefault = def
+    }
+}
+
+// ───────────────────────── 화면 ─────────────────────────
+fun fmt(ms: Long): String {
+    val s = (ms / 1000).coerceAtLeast(0)
+    val h = s / 3600; val m = s % 3600 / 60; val x = s % 60
+    return if (h > 0) "%d:%02d:%02d".format(h, m, x) else "%d:%02d".format(m, x)
+}
+
+@Composable
+fun AppScreen(s: AppState, snackbar: SnackbarHostState) {
+    LaunchedEffect(Unit) {
+        while (true) { s.controller?.let { if (it.isPlaying) s.position = it.currentPosition }; delay(500) }
+    }
+    BackHandler(enabled = s.openList != null) { s.openList = null }
+
+    Scaffold(
+        containerColor = Bg,
+        snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = { PlayerBar(s) },
+    ) { pad ->
+        Column(Modifier.padding(pad).fillMaxSize()) {
+            SearchBox(s)
+            TabRow(selectedTabIndex = s.tab, containerColor = Bg, contentColor = Accent) {
+                listOf("검색 결과", "대기열" + if (s.queue.isNotEmpty()) " (${s.queue.size})" else "", "플레이리스트")
+                    .forEachIndexed { i, t -> Tab(selected = s.tab == i, onClick = { s.tab = i }, text = { Text(t, fontWeight = FontWeight.SemiBold) }) }
+            }
+            when (s.tab) {
+                0 -> ResultsView(s)
+                1 -> QueueView(s)
+                else -> ListsView(s)
+            }
+        }
+    }
+    SaveDialog(s)
+    AddToListDialog(s)
+}
+
+@Composable
+fun SearchBox(s: AppState) {
+    val focus = LocalFocusManager.current
+    Row(Modifier.fillMaxWidth().padding(12.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedTextField(
+            value = s.query, onValueChange = { s.query = it },
+            modifier = Modifier.weight(1f), singleLine = true,
+            placeholder = { Text("노래·커버 검색 또는 유튜브 URL", color = Sub) },
+            shape = RoundedCornerShape(12.dp),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); s.submit() }),
+            trailingIcon = { if (s.query.isNotEmpty()) IconButton(onClick = { s.query = "" }) { Icon(Icons.Filled.Close, "지우기") } },
+        )
+        Spacer(Modifier.width(8.dp))
+        FilledIconButton(onClick = { focus.clearFocus(); s.submit() }, modifier = Modifier.size(52.dp), shape = RoundedCornerShape(12.dp)) {
+            Icon(Icons.Filled.Search, "검색")
+        }
+    }
+}
+
+@Composable
+fun Chip(text: String, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, contentPadding = PaddingValues(12.dp, 4.dp), modifier = Modifier.height(34.dp)) {
+        Text(text, fontSize = 13.sp)
+    }
+}
+
+@Composable
+fun TrackRow(t: Track, highlight: Boolean = false, onClick: () -> Unit, actions: @Composable RowScope.() -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
+            .background(if (highlight) Color(0xFF2A1C1F) else Color.Transparent)
+            .clickable(onClick = onClick).padding(8.dp, 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AsyncImage(model = t.thumb, contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.size(72.dp, 40.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text((if (highlight) "♪ " else "") + t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+            Text(t.channel + if (t.duration > 0) " · " + fmt(t.duration * 1000) else "", maxLines = 1,
+                overflow = TextOverflow.Ellipsis, fontSize = 12.sp, color = Sub)
+        }
+        actions()
+    }
+}
+
+@Composable
+fun SmallIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, desc: String, tint: Color = Sub, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(36.dp)) { Icon(icon, desc, tint = tint, modifier = Modifier.size(20.dp)) }
+}
+
+@Composable
+fun ResultsView(s: AppState) {
+    when {
+        s.loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(color = Accent) }
+        s.results.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
+            Text(s.message ?: "", color = Sub, fontSize = 14.sp)
+        }
+        else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
+            item {
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(4.dp, 0.dp, 4.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("${s.results.size}곡", color = Sub, fontSize = 13.sp)
+                    Chip("▶ 전체 재생") { s.setQueue(s.results, 0) }
+                    Chip("＋ 모두 추가") { s.enqueue(s.results) }
+                    Chip("저장") { s.askSave(s.results, s.resultsTitle) }
+                }
+            }
+            itemsIndexed(s.results, key = { i, t -> "$i-${t.id}" }) { _, t ->
+                TrackRow(t, onClick = { s.playNow(t) }) {
+                    SmallIcon(Icons.Filled.Add, "대기열에 추가") { s.enqueue(listOf(t)) }
+                    SmallIcon(Icons.Filled.QueuePlayNext, "다음에 재생") { s.playNext(t) }
+                    val fav = s.isFav(t.id)
+                    SmallIcon(if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, "즐겨찾기", if (fav) Accent else Sub) { s.toggleFav(t) }
+                    SmallIcon(Icons.Filled.PlaylistAdd, "플레이리스트에 추가") { s.addTarget = t }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun QueueView(s: AppState) {
+    if (s.queue.isEmpty()) {
+        Box(Modifier.fillMaxSize(), Alignment.Center) { Text("대기열이 비어 있습니다.", color = Sub) }
+        return
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(4.dp, 0.dp, 4.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Text("${s.queue.size}곡 · ${fmt(s.queue.sumOf { it.duration } * 1000)}", color = Sub, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                Chip("저장") { s.askSave(s.queue, "내 대기열") }
+                Chip("비우기") { s.clearQueue() }
+            }
+        }
+        itemsIndexed(s.queue, key = { i, t -> "$i-${t.id}" }) { i, t ->
+            TrackRow(t, highlight = i == s.index, onClick = { s.playAt(i) }) {
+                SmallIcon(Icons.Filled.KeyboardArrowUp, "위로") { s.moveUp(i) }
+                SmallIcon(Icons.Filled.Close, "제거") { s.removeAt(i) }
+            }
+        }
+    }
+}
+
+@Composable
+fun ListsView(s: AppState) {
+    val name = s.openList
+    if (name == null) {
+        var creating by remember { mutableStateOf(false) }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(10.dp)) {
+            s.lists.forEach { (n, ts) ->
+                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(10.dp)).background(Panel)
+                    .clickable { s.openList = n }.padding(14.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(n, fontWeight = FontWeight.SemiBold)
+                        Text("${ts.size}곡 · ${fmt(ts.sumOf { it.duration } * 1000)}", color = Sub, fontSize = 12.sp)
+                    }
+                    IconButton(onClick = { s.setQueue(ts, 0) }) { Icon(Icons.Filled.PlayArrow, "재생", tint = Accent) }
+                }
+            }
+            Chip("＋ 새 플레이리스트") { creating = true }
+        }
+        if (creating) NameDialog("새 플레이리스트", "", onDismiss = { creating = false }) { n ->
+            creating = false
+            if (n !in s.lists) s.addTracks(n, emptyList())
+        }
+        return
+    }
+    val tracks = s.lists[name].orEmpty()
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(4.dp, 0.dp, 4.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { s.openList = null }) { Icon(Icons.Filled.ArrowBack, "뒤로") }
+                Text(name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Chip("▶") { s.setQueue(tracks, 0) }
+                Chip("셔플") { s.setQueue(tracks.shuffled(), 0) }
+                if (name != Store.FAVORITES) Chip("삭제") { s.deleteList(name) }
+            }
+        }
+        itemsIndexed(tracks, key = { i, t -> "$i-${t.id}" }) { i, t ->
+            TrackRow(t, onClick = { s.setQueue(tracks, i) }) {
+                SmallIcon(Icons.Filled.Add, "대기열에 추가") { s.enqueue(listOf(t)) }
+                SmallIcon(Icons.Filled.Close, "빼기") { s.removeFromList(name, i) }
+            }
+        }
+    }
+}
+
+@Composable
+fun PlayerBar(s: AppState) {
+    val t = s.current
+    var dragging by remember { mutableStateOf(false) }
+    var dragValue by remember { mutableFloatStateOf(0f) }
+    Surface(color = Color(0xFF16181D), tonalElevation = 2.dp) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(14.dp, 10.dp, 14.dp, 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AsyncImage(model = t?.thumbHq, contentDescription = null, contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(Panel))
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(t?.title ?: "재생 중인 곡 없음", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(t?.channel ?: "", color = Sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (t != null) {
+                    val fav = s.isFav(t.id)
+                    IconButton(onClick = { s.toggleFav(t) }) {
+                        Icon(if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, "즐겨찾기", tint = if (fav) Accent else Sub)
+                    }
+                }
+            }
+            val dur = s.duration.coerceAtLeast(1)
+            Slider(
+                value = if (dragging) dragValue else (s.position.toFloat() / dur).coerceIn(0f, 1f),
+                onValueChange = { dragging = true; dragValue = it },
+                onValueChangeFinished = { s.seek((dragValue * dur).toLong()); dragging = false },
+                colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent, inactiveTrackColor = Line),
+                modifier = Modifier.height(28.dp),
+            )
+            Row(Modifier.fillMaxWidth()) {
+                Text(fmt(if (dragging) (dragValue * dur).toLong() else s.position), color = Sub, fontSize = 11.sp)
+                Spacer(Modifier.weight(1f))
+                Text(fmt(s.duration), color = Sub, fontSize = 11.sp)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = s::toggleShuffle) { Icon(Icons.Filled.Shuffle, "셔플", tint = if (s.shuffle) Accent else Sub) }
+                IconButton(onClick = s::prev) { Icon(Icons.Filled.SkipPrevious, "이전", modifier = Modifier.size(30.dp)) }
+                Box(Modifier.size(56.dp).clip(CircleShape).background(Color(0xFFE8EAED)).clickable(onClick = s::togglePlay),
+                    contentAlignment = Alignment.Center) {
+                    if (s.buffering) CircularProgressIndicator(Modifier.size(26.dp), color = Bg, strokeWidth = 3.dp)
+                    else Icon(if (s.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "재생", tint = Bg, modifier = Modifier.size(32.dp))
+                }
+                IconButton(onClick = s::next) { Icon(Icons.Filled.SkipNext, "다음", modifier = Modifier.size(30.dp)) }
+                IconButton(onClick = s::cycleRepeat) {
+                    Icon(if (s.repeat == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat, "반복",
+                        tint = if (s.repeat != Player.REPEAT_MODE_OFF) Accent else Sub)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onOk: (String) -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = { OutlinedTextField(text, { text = it }, singleLine = true, placeholder = { Text("플레이리스트 이름") }) },
+        confirmButton = { TextButton(onClick = { if (text.isNotBlank()) onOk(text.trim()) }) { Text("확인") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
+    )
+}
+
+@Composable
+fun SaveDialog(s: AppState) {
+    val tracks = s.saveTarget ?: return
+    NameDialog("플레이리스트로 저장 (${tracks.size}곡)", s.saveDefault, onDismiss = { s.saveTarget = null }) { n ->
+        s.saveTarget = null
+        s.addTracks(n, tracks)
+    }
+}
+
+@Composable
+fun AddToListDialog(s: AppState) {
+    val t = s.addTarget ?: return
+    var newName by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = { s.addTarget = null },
+        title = { Text("플레이리스트에 추가") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                s.lists.keys.forEach { n ->
+                    TextButton(onClick = { s.addTracks(n, listOf(t)); s.addTarget = null }, modifier = Modifier.fillMaxWidth()) {
+                        Text(n, modifier = Modifier.fillMaxWidth())
+                    }
+                }
+                OutlinedTextField(newName, { newName = it }, singleLine = true, placeholder = { Text("새 플레이리스트 이름") })
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { if (newName.isNotBlank()) { s.addTracks(newName.trim(), listOf(t)); s.addTarget = null } }) { Text("새로 만들어 추가") }
+        },
+        dismissButton = { TextButton(onClick = { s.addTarget = null }) { Text("닫기") } },
+    )
+}

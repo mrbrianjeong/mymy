@@ -1,0 +1,167 @@
+package com.jedi.ytaudio
+
+import android.net.Uri
+import android.os.Bundle
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import okhttp3.OkHttpClient
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import org.schabi.newpipe.extractor.MediaFormat
+import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.StreamingService
+import org.schabi.newpipe.extractor.downloader.Downloader
+import org.schabi.newpipe.extractor.downloader.Request
+import org.schabi.newpipe.extractor.downloader.Response
+import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.localization.ContentCountry
+import org.schabi.newpipe.extractor.localization.Localization
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo
+import org.schabi.newpipe.extractor.search.SearchInfo
+import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
+import org.schabi.newpipe.extractor.stream.DeliveryMethod
+import org.schabi.newpipe.extractor.stream.StreamInfo
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+
+/** 곡 하나 */
+data class Track(val id: String, val title: String, val channel: String, val duration: Long) {
+    val thumb get() = "https://i.ytimg.com/vi/$id/mqdefault.jpg"
+    val thumbHq get() = "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+
+    fun toMediaItem(): MediaItem = MediaItem.Builder()
+        .setMediaId(id)
+        .setUri(streamUri(id))
+        .setMediaMetadata(
+            MediaMetadata.Builder()
+                .setTitle(title)
+                .setArtist(channel)
+                .setArtworkUri(Uri.parse(thumbHq))
+                .setExtras(Bundle().apply { putLong("duration", duration) })
+                .build()
+        ).build()
+
+    fun toJson(): JSONObject = JSONObject().put("id", id).put("title", title).put("channel", channel).put("duration", duration)
+
+    companion object {
+        const val HOST = "ytaudio.local"
+        fun streamUri(id: String): Uri = Uri.parse("https://$HOST/$id")
+
+        fun fromMediaItem(m: MediaItem) = Track(
+            id = m.mediaId,
+            title = m.mediaMetadata.title?.toString() ?: m.mediaId,
+            channel = m.mediaMetadata.artist?.toString() ?: "",
+            duration = m.mediaMetadata.extras?.getLong("duration") ?: 0L,
+        )
+
+        fun fromJson(o: JSONObject) = Track(o.getString("id"), o.optString("title"), o.optString("channel"), o.optLong("duration"))
+        fun listToJson(l: List<Track>) = JSONArray().apply { l.forEach { put(it.toJson()) } }
+        fun listFromJson(a: JSONArray) = (0 until a.length()).map { fromJson(a.getJSONObject(it)) }
+    }
+}
+
+/** NewPipeExtractor가 쓰는 HTTP 구현 */
+object HttpDownloader : Downloader() {
+    val client: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    override fun execute(request: Request): Response {
+        val data = request.dataToSend()
+        val method = request.httpMethod()
+        val body = when {
+            data != null -> data.toRequestBody()
+            method == "POST" || method == "PUT" -> ByteArray(0).toRequestBody()
+            else -> null
+        }
+        val b = okhttp3.Request.Builder().url(request.url()).method(method, body).header("User-Agent", USER_AGENT)
+        request.headers().forEach { (k, vs) ->
+            b.removeHeader(k)
+            vs.forEach { v -> b.addHeader(k, v) }
+        }
+        client.newCall(b.build()).execute().use { r ->
+            if (r.code == 429) throw ReCaptchaException("reCaptcha Challenge requested", request.url())
+            return Response(r.code, r.message, r.headers.toMultimap(), r.body?.string(), r.request.url.toString())
+        }
+    }
+}
+
+/** 유튜브 검색·URL 해석·오디오 스트림 추출 */
+object YouTube {
+    private val yt: StreamingService get() = ServiceList.YouTube
+    private const val URL_TTL_MS = 3 * 60 * 60 * 1000L
+    private val audioCache = ConcurrentHashMap<String, Pair<Long, String>>()
+
+    fun init() {
+        NewPipe.init(HttpDownloader, Localization("ko", "KR"), ContentCountry("KR"))
+    }
+
+    private fun StreamInfoItem.toTrack(): Track? {
+        val id = runCatching { yt.streamLHFactory.getId(url) }.getOrNull() ?: return null
+        return Track(id, name ?: id, uploaderName ?: "", duration.coerceAtLeast(0))
+    }
+
+    fun search(query: String): List<Track> {
+        val handler = yt.searchQHFactory.fromQuery(query, listOf(YoutubeSearchQueryHandlerFactory.VIDEOS), "")
+        val info = SearchInfo.getInfo(yt, handler)
+        return info.relatedItems.filterIsInstance<StreamInfoItem>().mapNotNull { it.toTrack() }
+    }
+
+    /** 공유된 텍스트에서 유튜브 URL을 뽑는다 */
+    fun findUrl(text: String): String? =
+        Regex("""https?://(www\.|m\.|music\.)?(youtube\.com|youtu\.be)/\S+""").find(text)?.value
+
+    fun isUrl(text: String) = findUrl(text.trim()) != null
+
+    /** 영상/재생목록 URL → (제목, 곡 목록) */
+    fun resolve(url: String): Pair<String, List<Track>> {
+        return when (yt.getLinkTypeByUrl(url)) {
+            StreamingService.LinkType.PLAYLIST -> {
+                val info = PlaylistInfo.getInfo(yt, url)
+                val items = info.relatedItems.toMutableList()
+                var page = info.nextPage
+                var guard = 0
+                while (page != null && guard++ < 20) { // 최대 약 2,000곡
+                    val more = PlaylistInfo.getMoreItems(yt, url, page)
+                    items += more.items
+                    page = if (more.hasNextPage()) more.nextPage else null
+                }
+                info.name to items.mapNotNull { it.toTrack() }
+            }
+            StreamingService.LinkType.STREAM -> {
+                val info = StreamInfo.getInfo(yt, url)
+                val t = Track(info.id, info.name, info.uploaderName ?: "", info.duration)
+                audioCache[info.id] = System.currentTimeMillis() to pickAudio(info)
+                info.name to listOf(t)
+            }
+            else -> throw IllegalArgumentException("영상 또는 재생목록 URL이 아닙니다")
+        }
+    }
+
+    private fun pickAudio(info: StreamInfo): String {
+        val prog = info.audioStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+        val best = prog.filter { it.format == MediaFormat.M4A }.maxByOrNull { it.averageBitrate }
+            ?: prog.maxByOrNull { it.averageBitrate }
+            ?: throw IllegalStateException("재생 가능한 오디오 스트림이 없습니다")
+        return best.content
+    }
+
+    /** 영상 id → 실제 오디오 URL (블로킹, 재생 스레드에서 호출) */
+    fun audioUrl(id: String): String {
+        audioCache[id]?.let { (t, u) -> if (System.currentTimeMillis() - t < URL_TTL_MS) return u }
+        val info = StreamInfo.getInfo(yt, "https://www.youtube.com/watch?v=$id")
+        val url = pickAudio(info)
+        audioCache[id] = System.currentTimeMillis() to url
+        return url
+    }
+
+    fun invalidate(id: String) {
+        audioCache.remove(id)
+    }
+}

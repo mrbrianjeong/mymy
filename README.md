@@ -1,0 +1,35 @@
+# YT Audio (Android)
+
+유튜브의 커버곡과 노래를 **영상 없이 오디오만** 듣는 안드로이드 앱입니다. 서버 없이 휴대폰이 직접 유튜브에서 오디오 스트림을 받아 재생합니다.
+
+## 설치
+1. 휴대폰 브라우저에서 이 저장소의 **Releases → latest → `YTAudio.apk`** 를 받습니다.
+2. 설치할 때 "출처를 알 수 없는 앱" 허용을 묻는 창이 뜨면 허용합니다.
+3. 새 버전도 같은 방법으로 받아 덮어 설치하면 됩니다. 매번 같은 키로 서명하기 때문에 기존 플레이리스트가 그대로 유지됩니다.
+
+## 기능
+- 검색, 그리고 유튜브 영상·재생목록 URL 붙여넣기
+- 유튜브 앱에서 **공유 → YT Audio**를 누르면 바로 재생
+- 백그라운드 재생, 잠금화면·알림·블루투스 이어폰 버튼 제어
+- 대기열(다음에 재생, 순서 이동), 셔플, 전체 반복과 한 곡 반복
+- 즐겨찾기와 플레이리스트(기기에 저장), 앱을 다시 켜면 마지막 대기열 복원
+- 오디오 스트림 주소가 만료되면 자동으로 다시 받고, 재생할 수 없는 곡은 건너뜀
+
+## 구조
+| 파일 | 역할 |
+|---|---|
+| `YouTube.kt` | NewPipeExtractor로 검색, URL 해석, 오디오 스트림 선택(m4a 우선) |
+| `PlaybackService.kt` | Media3 ExoPlayer와 MediaSession. `https://ytaudio.local/{id}`를 재생 직전에 실제 스트림 주소로 바꿈 |
+| `MainActivity.kt` | Jetpack Compose 화면(검색, 대기열, 플레이리스트, 플레이어) |
+| `App.kt` | 초기화, 플레이리스트와 대기열 저장 |
+| `probe/` | CI 전용. 실제 유튜브에서 추출과 다운로드가 되는지 점검 |
+
+## 빌드
+GitHub에 push하면 Actions가 APK를 빌드해서 `latest` 릴리스에 올립니다. 로컬에서 빌드하려면 JDK 17과 Android SDK가 필요하며, `gradle :app:assembleRelease`로 빌드합니다.
+
+## 유튜브가 바뀌어서 재생이 안 될 때
+`app/build.gradle.kts`의 `NewPipeExtractor` 버전을 최신 릴리스(https://github.com/TeamNewPipe/NewPipeExtractor/releases)로 올린 뒤 push하면 됩니다.
+
+## 주의
+- 개인용입니다. 유튜브 약관상 스트림을 직접 받는 방식은 허용되지 않을 수 있습니다.
+- 서명 키는 저장소에 넣지 않고 GitHub Secret으로 관리합니다(`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`). Secret이 없으면 빌드할 때마다 임시 키로 서명되므로, 업데이트하려면 앱을 지웠다가 다시 설치해야 합니다.

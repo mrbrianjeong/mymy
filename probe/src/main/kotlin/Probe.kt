@@ -1,0 +1,65 @@
+import okhttp3.OkHttpClient
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.schabi.newpipe.extractor.MediaFormat
+import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.ServiceList
+import org.schabi.newpipe.extractor.downloader.Downloader
+import org.schabi.newpipe.extractor.downloader.Request
+import org.schabi.newpipe.extractor.downloader.Response
+import org.schabi.newpipe.extractor.localization.ContentCountry
+import org.schabi.newpipe.extractor.localization.Localization
+import org.schabi.newpipe.extractor.search.SearchInfo
+import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
+import org.schabi.newpipe.extractor.stream.DeliveryMethod
+import org.schabi.newpipe.extractor.stream.StreamInfo
+import org.schabi.newpipe.extractor.stream.StreamInfoItem
+
+const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+val http = OkHttpClient()
+
+object D : Downloader() {
+    override fun execute(request: Request): Response {
+        val data = request.dataToSend()
+        val body = data?.toRequestBody() ?: if (request.httpMethod() == "POST") ByteArray(0).toRequestBody() else null
+        val b = okhttp3.Request.Builder().url(request.url()).method(request.httpMethod(), body).header("User-Agent", UA)
+        request.headers().forEach { (k, vs) -> b.removeHeader(k); vs.forEach { b.addHeader(k, it) } }
+        http.newCall(b.build()).execute().use { r ->
+            return Response(r.code, r.message, r.headers.toMultimap(), r.body?.string(), r.request.url.toString())
+        }
+    }
+}
+
+fun fetch(url: String, range: String): String {
+    val req = okhttp3.Request.Builder().url(url).header("User-Agent", UA).header("Range", range)
+        .header("Origin", "https://www.youtube.com").header("Referer", "https://www.youtube.com/").build()
+    http.newCall(req).execute().use { r ->
+        val n = r.body?.bytes()?.size ?: 0
+        return "HTTP ${r.code} bytes=$n content-range=${r.header("Content-Range")}"
+    }
+}
+
+fun main() {
+    NewPipe.init(D, Localization("ko", "KR"), ContentCountry("KR"))
+    val yt = ServiceList.YouTube
+    val search = SearchInfo.getInfo(yt, yt.searchQHFactory.fromQuery("아이유 밤편지 커버", listOf(YoutubeSearchQueryHandlerFactory.VIDEOS), ""))
+    val items = search.relatedItems.filterIsInstance<StreamInfoItem>()
+    println("PROBE search results: ${items.size}")
+    items.take(3).forEach { println("PROBE  - ${it.name} | ${it.uploaderName} | ${it.duration}s | ${it.url}") }
+    var ok = 0
+    for (item in items.take(3)) {
+        try {
+            val info = StreamInfo.getInfo(yt, item.url)
+            println("PROBE stream ${info.id}: audio streams=${info.audioStreams.size} hls=${info.hlsUrl.isNotEmpty()}")
+            info.audioStreams.forEach { println("PROBE    ${it.format} ${it.averageBitrate}kbps ${it.deliveryMethod} url=${it.isUrl}") }
+            val prog = info.audioStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
+            val best = prog.filter { it.format == MediaFormat.M4A }.maxByOrNull { it.averageBitrate } ?: prog.maxByOrNull { it.averageBitrate }
+            if (best == null) { println("PROBE    no progressive audio"); continue }
+            println("PROBE    first 1MB: " + fetch(best.content, "bytes=0-1048575"))
+            println("PROBE    open range from 1MB: " + fetch(best.content, "bytes=1048576-"))
+            ok++
+        } catch (e: Exception) {
+            println("PROBE    FAILED: ${e.javaClass.simpleName}: ${e.message}")
+        }
+    }
+    println("PROBE done ok=$ok")
+}
