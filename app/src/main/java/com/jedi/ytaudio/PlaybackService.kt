@@ -10,6 +10,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -36,11 +37,14 @@ class PlaybackService : MediaSessionService() {
             .setUserAgent(USER_AGENT)
             .setDefaultRequestProperties(mapOf("Origin" to "https://www.youtube.com", "Referer" to "https://www.youtube.com/"))
 
-        val resolving = ResolvingDataSource.Factory(http) { spec ->
+        // http 외에 file:// · content:// (저장된 곡)도 읽을 수 있게 DefaultDataSource로 감싼다
+        val upstream = DefaultDataSource.Factory(this, http)
+        val resolving = ResolvingDataSource.Factory(upstream) { spec ->
             val uri = spec.uri
             if (uri.host == Track.HOST) {
                 val id = uri.lastPathSegment ?: throw IllegalArgumentException("bad uri $uri")
-                spec.withUri(Uri.parse(YouTube.audioUrl(id)))
+                val local = Downloads.localUri(id)
+                spec.withUri(local ?: Uri.parse(YouTube.audioSource(id).url))
             } else spec
         }
 

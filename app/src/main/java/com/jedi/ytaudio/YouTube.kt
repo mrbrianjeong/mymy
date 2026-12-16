@@ -96,7 +96,10 @@ object HttpDownloader : Downloader() {
 object YouTube {
     private val yt: StreamingService get() = ServiceList.YouTube
     private const val URL_TTL_MS = 3 * 60 * 60 * 1000L
-    private val audioCache = ConcurrentHashMap<String, Pair<Long, String>>()
+    private val audioCache = ConcurrentHashMap<String, Pair<Long, AudioSrc>>()
+
+    /** 실제 오디오 스트림 (URL, 확장자, MIME) */
+    data class AudioSrc(val url: String, val ext: String, val mime: String)
 
     fun init() {
         NewPipe.init(HttpDownloader, Localization("ko", "KR"), ContentCountry("KR"))
@@ -144,21 +147,24 @@ object YouTube {
         }
     }
 
-    private fun pickAudio(info: StreamInfo): String {
+    private fun pickAudio(info: StreamInfo): AudioSrc {
         val prog = info.audioStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
         val best = prog.filter { it.format == MediaFormat.M4A }.maxByOrNull { it.averageBitrate }
             ?: prog.maxByOrNull { it.averageBitrate }
             ?: throw IllegalStateException("재생 가능한 오디오 스트림이 없습니다")
-        return best.content
+        val f = best.format
+        val ext = if (f == MediaFormat.M4A) "m4a" else f?.suffix ?: "webm"
+        val mime = if (f == MediaFormat.M4A) "audio/mp4" else f?.mimeType ?: "audio/webm"
+        return AudioSrc(best.content, ext, mime)
     }
 
-    /** 영상 id → 실제 오디오 URL (블로킹, 재생 스레드에서 호출) */
-    fun audioUrl(id: String): String {
-        audioCache[id]?.let { (t, u) -> if (System.currentTimeMillis() - t < URL_TTL_MS) return u }
+    /** 영상 id → 실제 오디오 스트림 (블로킹, 백그라운드 스레드에서 호출) */
+    fun audioSource(id: String): AudioSrc {
+        audioCache[id]?.let { (t, a) -> if (System.currentTimeMillis() - t < URL_TTL_MS) return a }
         val info = StreamInfo.getInfo(yt, "https://www.youtube.com/watch?v=$id")
-        val url = pickAudio(info)
-        audioCache[id] = System.currentTimeMillis() to url
-        return url
+        val src = pickAudio(info)
+        audioCache[id] = System.currentTimeMillis() to src
+        return src
     }
 
     fun invalidate(id: String) {

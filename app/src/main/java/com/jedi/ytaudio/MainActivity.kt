@@ -263,6 +263,13 @@ class AppState(private val scope: CoroutineScope, private val snackbar: Snackbar
         toast(mapOf(Player.REPEAT_MODE_OFF to "반복 끔", Player.REPEAT_MODE_ALL to "전체 반복", Player.REPEAT_MODE_ONE to "한 곡 반복")[c.repeatMode]!!)
     }
 
+    // ── 저장(오프라인) ──
+    fun download(tracks: List<Track>) {
+        val n = Downloads.enqueue(tracks)
+        toast(if (n == 0) "이미 저장됐거나 저장 중입니다" else "${n}곡 저장을 시작합니다")
+    }
+    fun deleteSaved(t: Track) { Downloads.delete(t.id); toast("저장된 파일을 지웠습니다") }
+
     // ── 플레이리스트 ──
     private fun commit(m: LinkedHashMap<String, List<Track>>) { lists = m; Store.saveLists(m) }
     private fun copy() = LinkedHashMap(lists)
@@ -304,6 +311,7 @@ fun AppScreen(s: AppState, snackbar: SnackbarHostState) {
     LaunchedEffect(Unit) {
         while (true) { s.controller?.let { if (it.isPlaying) s.position = it.currentPosition }; delay(500) }
     }
+    LaunchedEffect(Unit) { Downloads.events.collect { s.toast(it) } }
     BackHandler(enabled = s.openList != null) { s.openList = null }
 
     Scaffold(
@@ -313,14 +321,20 @@ fun AppScreen(s: AppState, snackbar: SnackbarHostState) {
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             SearchBox(s)
-            TabRow(selectedTabIndex = s.tab, containerColor = Bg, contentColor = Accent) {
-                listOf("검색 결과", "대기열" + if (s.queue.isNotEmpty()) " (${s.queue.size})" else "", "플레이리스트")
+            ScrollableTabRow(selectedTabIndex = s.tab, containerColor = Bg, contentColor = Accent, edgePadding = 8.dp) {
+                listOf(
+                    "검색 결과",
+                    "대기열" + if (s.queue.isNotEmpty()) " (${s.queue.size})" else "",
+                    "플레이리스트",
+                    "저장됨" + if (Downloads.saved.isNotEmpty()) " (${Downloads.saved.size})" else "",
+                )
                     .forEachIndexed { i, t -> Tab(selected = s.tab == i, onClick = { s.tab = i }, text = { Text(t, fontWeight = FontWeight.SemiBold) }) }
             }
             when (s.tab) {
                 0 -> ResultsView(s)
                 1 -> QueueView(s)
-                else -> ListsView(s)
+                2 -> ListsView(s)
+                else -> SavedView(s)
             }
         }
     }
@@ -394,16 +408,17 @@ fun ResultsView(s: AppState) {
                     Text("${s.results.size}곡", color = Sub, fontSize = 13.sp)
                     Chip("▶ 전체 재생") { s.setQueue(s.results, 0) }
                     Chip("＋ 모두 추가") { s.enqueue(s.results) }
-                    Chip("저장") { s.askSave(s.results, s.resultsTitle) }
+                    Chip("플레이리스트로") { s.askSave(s.results, s.resultsTitle) }
+                    Chip("⬇ 모두 저장") { s.download(s.results) }
                 }
             }
             itemsIndexed(s.results, key = { i, t -> "$i-${t.id}" }) { _, t ->
                 TrackRow(t, onClick = { s.playNow(t) }) {
                     SmallIcon(Icons.Filled.Add, "대기열에 추가") { s.enqueue(listOf(t)) }
-                    SmallIcon(Icons.Filled.QueuePlayNext, "다음에 재생") { s.playNext(t) }
                     val fav = s.isFav(t.id)
                     SmallIcon(if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, "즐겨찾기", if (fav) Accent else Sub) { s.toggleFav(t) }
-                    SmallIcon(Icons.Filled.PlaylistAdd, "플레이리스트에 추가") { s.addTarget = t }
+                    DownloadButton(t, s)
+                    MoreMenu(t, s)
                 }
             }
         }
@@ -421,13 +436,15 @@ fun QueueView(s: AppState) {
             Row(Modifier.fillMaxWidth().padding(4.dp, 0.dp, 4.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("${s.queue.size}곡 · ${fmt(s.queue.sumOf { it.duration } * 1000)}", color = Sub, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                Chip("저장") { s.askSave(s.queue, "내 대기열") }
+                Chip("플레이리스트로") { s.askSave(s.queue, "내 대기열") }
+                Chip("⬇ 저장") { s.download(s.queue) }
                 Chip("비우기") { s.clearQueue() }
             }
         }
         itemsIndexed(s.queue, key = { i, t -> "$i-${t.id}" }) { i, t ->
             TrackRow(t, highlight = i == s.index, onClick = { s.playAt(i) }) {
                 SmallIcon(Icons.Filled.KeyboardArrowUp, "위로") { s.moveUp(i) }
+                DownloadButton(t, s)
                 SmallIcon(Icons.Filled.Close, "제거") { s.removeAt(i) }
             }
         }
@@ -467,14 +484,83 @@ fun ListsView(s: AppState) {
                 Text(name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Chip("▶") { s.setQueue(tracks, 0) }
                 Chip("셔플") { s.setQueue(tracks.shuffled(), 0) }
+                Chip("⬇") { s.download(tracks) }
                 if (name != Store.FAVORITES) Chip("삭제") { s.deleteList(name) }
             }
         }
         itemsIndexed(tracks, key = { i, t -> "$i-${t.id}" }) { i, t ->
             TrackRow(t, onClick = { s.setQueue(tracks, i) }) {
                 SmallIcon(Icons.Filled.Add, "대기열에 추가") { s.enqueue(listOf(t)) }
+                DownloadButton(t, s)
                 SmallIcon(Icons.Filled.Close, "빼기") { s.removeFromList(name, i) }
             }
+        }
+    }
+}
+
+@Composable
+fun DownloadButton(t: Track, s: AppState) {
+    val p = Downloads.progress[t.id]
+    when {
+        Downloads.saved.containsKey(t.id) ->
+            SmallIcon(Icons.Filled.DownloadDone, "저장됨", Accent) { s.toast("저장된 곡입니다 (오프라인 재생)") }
+        p != null -> Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+            if (p < 0f) CircularProgressIndicator(Modifier.size(18.dp), color = Sub, strokeWidth = 2.dp)
+            else CircularProgressIndicator(progress = { p }, modifier = Modifier.size(20.dp), color = Accent, strokeWidth = 2.5.dp, trackColor = Line)
+        }
+        else -> SmallIcon(Icons.Filled.Download, "휴대폰에 저장") { s.download(listOf(t)) }
+    }
+}
+
+@Composable
+fun MoreMenu(t: Track, s: AppState) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        SmallIcon(Icons.Filled.MoreVert, "더보기") { open = true }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text("다음에 재생") }, leadingIcon = { Icon(Icons.Filled.QueuePlayNext, null) },
+                onClick = { open = false; s.playNext(t) })
+            DropdownMenuItem(text = { Text("플레이리스트에 추가") }, leadingIcon = { Icon(Icons.Filled.PlaylistAdd, null) },
+                onClick = { open = false; s.addTarget = t })
+        }
+    }
+}
+
+@Composable
+fun SavedView(s: AppState) {
+    val items = Downloads.saved.values.sortedByDescending { it.savedAt }
+    val active = Downloads.progress.size
+    if (items.isEmpty() && active == 0) {
+        Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
+            Text("저장된 곡이 없습니다.\n곡 옆의 ⬇ 버튼을 누르면 휴대폰에 저장되고,\n데이터 없이 재생할 수 있습니다.\n\n저장 위치: 음악/YTAudio", color = Sub, fontSize = 14.sp)
+        }
+        return
+    }
+    val tracks = items.map { it.track }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
+        item {
+            Row(Modifier.fillMaxWidth().padding(4.dp, 0.dp, 4.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                val mb = items.sumOf { it.size } / 1024.0 / 1024.0
+                Text("${items.size}곡 · %.1fMB".format(mb) + if (active > 0) " · ${active}곡 저장 중" else "",
+                    color = Sub, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                Chip("▶ 전체") { s.setQueue(tracks, 0) }
+                Chip("셔플") { s.setQueue(tracks.shuffled(), 0) }
+            }
+        }
+        itemsIndexed(items, key = { _, it -> it.track.id }) { i, it ->
+            var confirm by remember { mutableStateOf(false) }
+            TrackRow(it.track, onClick = { s.setQueue(tracks, i) }) {
+                SmallIcon(Icons.Filled.Add, "대기열에 추가") { s.enqueue(listOf(it.track)) }
+                SmallIcon(Icons.Filled.Delete, "파일 삭제") { confirm = true }
+            }
+            if (confirm) AlertDialog(
+                onDismissRequest = { confirm = false },
+                title = { Text("저장된 파일 삭제") },
+                text = { Text("'${it.track.title}' 파일을 휴대폰에서 지울까요?") },
+                confirmButton = { TextButton(onClick = { confirm = false; s.deleteSaved(it.track) }) { Text("삭제") } },
+                dismissButton = { TextButton(onClick = { confirm = false }) { Text("취소") } },
+            )
         }
     }
 }
@@ -495,6 +581,7 @@ fun PlayerBar(s: AppState) {
                     Text(t?.channel ?: "", color = Sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (t != null) {
+                    DownloadButton(t, s)
                     val fav = s.isFav(t.id)
                     IconButton(onClick = { s.toggleFav(t) }) {
                         Icon(if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, "즐겨찾기", tint = if (fav) Accent else Sub)
