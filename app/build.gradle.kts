@@ -18,9 +18,9 @@ android {
         create("release") {
             // 키는 저장소에 넣지 않는다. CI가 GitHub Secret(KEYSTORE_BASE64)에서 app/release.jks를 만든다.
             storeFile = file("release.jks")
-            storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "android"
-            keyAlias = System.getenv("KEY_ALIAS") ?: "ytaudio"
-            keyPassword = System.getenv("KEYSTORE_PASSWORD") ?: "android"
+            storePassword = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotEmpty() } ?: "android"
+            keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotEmpty() } ?: "ytaudio"
+            keyPassword = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotEmpty() } ?: "android"
         }
     }
     buildTypes {
