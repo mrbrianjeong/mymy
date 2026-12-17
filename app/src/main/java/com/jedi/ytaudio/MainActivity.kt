@@ -688,13 +688,19 @@ fun SeekSlider(value: Float, enabled: Boolean, onValueChange: (Float) -> Unit, o
 @Composable
 fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onOk: (String) -> Unit) {
     var text by remember { mutableStateOf(initial) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = { OutlinedTextField(text, { text = it }, singleLine = true, placeholder = { Text("재생목록 이름") }) },
-        confirmButton = { TextButton(onClick = { if (text.isNotBlank()) onOk(text.trim()) }) { Text("확인") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
-    )
+    CenterDialog(onDismiss = onDismiss, tag = "nameDialog") {
+        Column(Modifier.padding(20.dp)) {
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(text, { text = it }, singleLine = true, label = { Text("재생목록 이름") },
+                modifier = Modifier.fillMaxWidth().testTag("nameField"))
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("취소") }
+                Spacer(Modifier.width(8.dp))
+                Button(onClick = { onOk(text.trim()) }, enabled = text.isNotBlank(), modifier = Modifier.testTag("nameOk")) { Text("확인") }
+            }
+        }
+    }
 }
 
 
@@ -704,8 +710,7 @@ fun AddToListDialog(s: AppState) {
     var creating by remember(tracks) { mutableStateOf(false) }
     var newName by remember(tracks) { mutableStateOf("") }
     val close = { s.addTarget = null }
-    androidx.compose.ui.window.Dialog(onDismissRequest = close) {
-        Surface(shape = RoundedCornerShape(16.dp), color = Panel, modifier = Modifier.fillMaxWidth().testTag("addToListDialog")) {
+    CenterDialog(onDismiss = close, tag = "addToListDialog") {
             Column(Modifier.padding(20.dp)) {
                 Text("재생목록에 추가", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                 Text(if (tracks.size == 1) tracks[0].title else "${tracks.size}곡", color = Sub, fontSize = 13.sp,
@@ -755,6 +760,32 @@ fun AddToListDialog(s: AppState) {
                     TextButton(onClick = close) { Text("닫기") }
                 }
             }
+    }
+}
+
+/**
+ * 가운데 카드형 대화상자. 창은 화면 전체 크기로 고정하고(내용에 따라 창 크기가 바뀌지 않음)
+ * 바깥 어두운 영역을 누르면 닫힌다.
+ */
+@Composable
+fun CenterDialog(onDismiss: () -> Unit, tag: String, content: @Composable () -> Unit) {
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            Modifier.fillMaxSize().clickable(
+                interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                indication = null, onClick = onDismiss,
+            ).imePadding(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Surface(
+                shape = RoundedCornerShape(16.dp), color = Panel,
+                modifier = Modifier.fillMaxWidth().widthIn(max = 480.dp).padding(24.dp).testTag(tag)
+                    .clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null) {}, // 카드 안쪽 누름은 닫지 않음
+            ) { content() }
         }
     }
 }

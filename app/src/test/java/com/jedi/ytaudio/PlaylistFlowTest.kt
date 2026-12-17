@@ -139,6 +139,19 @@ class PlaylistFlowTest {
         assertEquals(listOf(Store.FAVORITES, "드라이브", "운동할 때"), st.lists.keys.toList())
     }
 
+    /** 목록 탭 → '새 재생목록' → 이름 입력 → 빈 목록 생성, 그 뒤 곡 추가 대상에 나타남 */
+    @Test
+    fun listsTab_createEmptyList_thenAddTrack() {
+        show { tab = 2; queue = sample; index = 2 }
+        compose.onNodeWithText("새 재생목록").performClick(); settle()
+        compose.onNodeWithTag("nameField").performTextInput("잠잘 때"); settle()
+        compose.onNodeWithTag("nameOk").performClick(); settle()
+        assertEquals(emptyList<String>(), ids("잠잘 때"))
+        compose.onNodeWithContentDescription("재생목록에 추가").performClick(); settle()
+        compose.onNodeWithTag("addToList_잠잘 때").performClick(); settle()
+        assertEquals(listOf(sample[2].id), ids("잠잘 때"))
+    }
+
     /** 즐겨찾기도 같은 대화상자에서 선택 가능 */
     @Test
     fun addToFavorites_viaDialog() {
