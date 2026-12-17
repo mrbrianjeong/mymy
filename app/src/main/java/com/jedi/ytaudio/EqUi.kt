@@ -114,7 +114,9 @@ fun EqDialog(onDismiss: () -> Unit, toast: (String) -> Unit) {
             Spacer(Modifier.height(12.dp))
             Text("효과", color = QSub, fontSize = 13.sp)
             LabeledSlider("저음 강화", s.bass, 0f..12f, "%+.1f dB".format(s.bass), "bass") { v -> AudioFx.edit { it.copy(bass = v) } }
-            LabeledSlider("공간감(서라운드)", s.width, 0f..2f, "${(s.width * 100).toInt()}%", "width") { v -> AudioFx.edit { it.copy(width = v) } }
+            LabeledSlider("공간감", s.width, 0f..2f, "${(s.width * 100).toInt()}%", "width", origin = 1f) { v -> AudioFx.edit { it.copy(width = v) } }
+            Text("공간감: 100%가 원음, 높이면 좌우가 넓게 퍼지는 서라운드 느낌, 0%는 모노", color = QSub, fontSize = 11.sp,
+                modifier = Modifier.padding(start = 72.dp, bottom = 4.dp))
             LabeledSlider("프리앰프", s.preamp, -12f..6f, "%+.1f dB".format(s.preamp), "preamp") { v -> AudioFx.edit { it.copy(preamp = v) } }
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -161,13 +163,32 @@ fun EqDialog(onDismiss: () -> Unit, toast: (String) -> Unit) {
     }
 }
 
+/**
+ * 기준점(0dB, 공간감은 100%)에서 값 쪽으로만 칠하는 슬라이더.
+ * 기본 슬라이더는 왼쪽 끝부터 칠해서 0dB도 '올린 것'처럼 보이기 때문.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LabeledSlider(label: String, value: Float, range: ClosedFloatingPointRange<Float>, valueText: String,
-                          tag: String, onChange: (Float) -> Unit) {
+                          tag: String, origin: Float = 0f, onChange: (Float) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, fontSize = 13.sp, modifier = Modifier.width(92.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Slider(value = value, onValueChange = onChange, valueRange = range, modifier = Modifier.weight(1f).testTag(tag),
-            colors = SliderDefaults.colors(thumbColor = QAccent, activeTrackColor = QAccent, inactiveTrackColor = QLine))
+        Text(label, fontSize = 13.sp, modifier = Modifier.width(72.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val span = range.endInclusive - range.start
+        val o = ((origin - range.start) / span).coerceIn(0f, 1f)
+        Slider(
+            value = value, onValueChange = onChange, valueRange = range, modifier = Modifier.weight(1f).height(36.dp).testTag(tag),
+            thumb = { Box(Modifier.size(16.dp).clip(androidx.compose.foundation.shape.CircleShape).background(QAccent)) },
+            track = { st ->
+                Canvas(Modifier.fillMaxWidth().height(16.dp)) {
+                    val y = size.height / 2
+                    val v = ((st.value - range.start) / span).coerceIn(0f, 1f)
+                    drawLine(QLine, Offset(0f, y), Offset(size.width, y), strokeWidth = 4.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    drawLine(QSub, Offset(o * size.width, y - 5.dp.toPx()), Offset(o * size.width, y + 5.dp.toPx()), strokeWidth = 1.5.dp.toPx())
+                    if (kotlin.math.abs(v - o) > 0.001f) drawLine(QAccent, Offset(o * size.width, y), Offset(v * size.width, y),
+                        strokeWidth = 4.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                }
+            },
+        )
         Text(valueText, fontSize = 12.sp, color = QSub, modifier = Modifier.width(64.dp).padding(start = 6.dp), maxLines = 1)
     }
 }

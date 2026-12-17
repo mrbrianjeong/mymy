@@ -680,7 +680,7 @@ fun SavedView(s: AppState) {
         "\n편집본: " + Storage.describe(Storage.get(Storage.Kind.EDIT))
     if (items.isEmpty() && active == 0) {
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("저장된 곡이 없습니다.\n곡 옆의 ⬇ 버튼을 누르면 휴대폰에 저장되고,\n데이터 없이 재생할 수 있습니다.", color = Sub, fontSize = 14.sp)
+            Text("저장된 곡이 없습니다.\n곡 옆의 저장(아래 화살표) 버튼을 누르면 휴대폰에 저장되고,\n데이터 없이 재생할 수 있습니다.", color = Sub, fontSize = 14.sp)
             Spacer(Modifier.height(12.dp))
             Chip(if (Downloads.scanning) "찾는 중…" else "휴대폰 폴더에서 찾기") { Downloads.rescan(announce = true) }
             if (!s.audioPermission) PermissionBanner(s)
