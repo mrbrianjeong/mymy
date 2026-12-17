@@ -128,14 +128,15 @@ fun EditorDialog(s: AppState, item: Downloads.Saved, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val uri = remember(item) { Uri.parse(item.uri) }
     val player = remember(item) { ExoPlayer.Builder(ctx).build().apply { setMediaItem(MediaItem.fromUri(uri)); prepare() } }
-    DisposableEffect(player) { onDispose { player.release() } }
+    val preview = remember(player) { SectionPreview(player) }
+    DisposableEffect(player) { onDispose { preview.release(); player.release() } }
     LaunchedEffect(Unit) { s.controller?.pause() } // 본 플레이어는 멈춘다
 
     var duration by remember { mutableLongStateOf(0L) }
     var position by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(false) }
     var range by remember { mutableStateOf(0f..1f) }      // 선택 구간 (0..1 비율)
-    var previewing by remember { mutableStateOf(false) }  // 구간 미리듣기 중이면 끝에서 멈춤
+    var previewing by remember { mutableStateOf(false) }  // 구간 미리듣기 중
     var cutMode by remember { mutableStateOf(false) }     // false: 구간 남기기, true: 구간 잘라내기
     var wave by remember { mutableStateOf<FloatArray?>(null) }
     var waveLoading by remember { mutableStateOf(true) }
@@ -147,21 +148,21 @@ fun EditorDialog(s: AppState, item: Downloads.Saved, onClose: () -> Unit) {
     val endMs = (range.endInclusive * duration).toLong()
     val resultMs = if (cutMode) duration - (endMs - startMs) else endMs - startMs
 
-    // 재생 위치·길이 추적
+    // 재생 위치·길이 추적(화면 표시용). 구간 멈춤/건너뛰기는 SectionPreview가 정확한 위치에서 처리한다
     LaunchedEffect(player) {
+        preview.onFinished = { previewing = false }
         while (true) {
             if (duration <= 0 && player.duration > 0) duration = player.duration
             position = player.currentPosition
             playing = player.isPlaying
-            if (previewing && player.isPlaying && duration > 0) {
-                val stopAt = if (cutMode) duration else endMs
-                if (!cutMode && position >= endMs) { player.pause(); previewing = false }
-                if (cutMode && position in startMs until endMs) player.seekTo(endMs) // 잘라낼 구간은 건너뛰며 미리듣기
-                if (position >= stopAt) previewing = false
-            }
             delay(50)
         }
     }
+    // 미리듣기 중에 구간이나 방식을 바꾸면 미리듣기를 멈춘다
+    LaunchedEffect(range, cutMode) {
+        if (preview.active) { preview.cancel(); player.pause(); previewing = false }
+    }
+    fun stopPreview() { preview.cancel(); previewing = false }
     LaunchedEffect(duration) {
         if (duration > 0) {
             wave = withContext(Dispatchers.Default) { Waveform.load(ctx, uri, duration) }
@@ -181,6 +182,7 @@ fun EditorDialog(s: AppState, item: Downloads.Saved, onClose: () -> Unit) {
 
     fun export() {
         if (duration <= 0 || resultMs < 500) return s.toast("구간이 너무 짧습니다")
+        stopPreview()
         player.pause()
         fun clip(a: Long, b: Long) = EditedMediaItem.Builder(
             MediaItem.Builder().setUri(uri).setClippingConfiguration(
@@ -229,7 +231,7 @@ fun EditorDialog(s: AppState, item: Downloads.Saved, onClose: () -> Unit) {
                 // 파형 + 선택 구간 + 재생 위치. 탭하면 그 위치로 이동
                 Box(Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(10.dp)).background(EPanel)) {
                     Canvas(Modifier.fillMaxSize().pointerInput(duration) {
-                        detectTapGestures { o -> if (duration > 0) player.seekTo((o.x / size.width * duration).toLong()) }
+                        detectTapGestures { o -> if (duration > 0) { stopPreview(); player.seekTo((o.x / size.width * duration).toLong()) } }
                     }) {
                         val w = size.width; val h = size.height
                         val x0 = range.start * w; val x1 = range.endInclusive * w
@@ -276,13 +278,16 @@ fun EditorDialog(s: AppState, item: Downloads.Saved, onClose: () -> Unit) {
                 Spacer(Modifier.height(12.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(onClick = { player.seekTo((startMs - 3000).coerceAtLeast(0)); previewing = false; player.play() }) { Text("시작 3초 전부터") }
-                    FilledIconButton(onClick = { if (player.isPlaying) player.pause() else { previewing = false; player.play() } },
+                    OutlinedButton(onClick = { stopPreview(); player.seekTo((startMs - 3000).coerceAtLeast(0)); player.play() }) { Text("시작 3초 전부터") }
+                    FilledIconButton(onClick = { stopPreview(); if (player.isPlaying) player.pause() else player.play() },
                         modifier = Modifier.size(52.dp)) {
                         Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, "재생")
                     }
-                    Button(onClick = { player.seekTo(if (cutMode) (startMs - 3000).coerceAtLeast(0) else startMs); previewing = true; player.play() }) {
-                        Text("결과 미리듣기")
+                    Button(onClick = {
+                        if (previewing) { stopPreview(); player.pause() }
+                        else { preview.start(startMs, endMs, cutMode); previewing = true }
+                    }) {
+                        Text(if (previewing) "■ 정지" else if (cutMode) "결과 듣기" else "선택 구간 듣기")
                     }
                 }
 
