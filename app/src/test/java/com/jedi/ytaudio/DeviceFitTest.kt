@@ -56,7 +56,16 @@ class DeviceFitTest {
         compose.runOnUiThread { WindowCompat.setDecorFitsSystemWindows(compose.activity.window, false) }
     }
 
+    /**
+     * 안드로이드 15+(targetSdk 35) 강제 edge-to-edge 흉내: 창이 시스템 바 아래까지 그려지고
+     * 시스템이 내용을 대신 밀어 올려 주지 않는다. 그 상태에서 상태 바·내비게이션 바 크기를 알려 준다.
+     */
     private fun applyBars(view: View) {
+        compose.runOnUiThread {
+            (view.context as? android.app.Activity)?.window?.let { WindowCompat.setDecorFitsSystemWindows(it, false) }
+            ShadowDialog.getLatestDialog()?.window?.takeIf { it.decorView === view }?.let { WindowCompat.setDecorFitsSystemWindows(it, false) }
+            view.fitsSystemWindows = false
+        }
         val d = view.resources.displayMetrics.density
         val insets = WindowInsetsCompat.Builder()
             .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, (statusDp * d).toInt(), 0, 0))
