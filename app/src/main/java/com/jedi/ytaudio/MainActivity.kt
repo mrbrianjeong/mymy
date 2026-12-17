@@ -15,6 +15,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -176,21 +178,60 @@ class AppState(private val scope: CoroutineScope, private val snackbar: Snackbar
     fun toast(text: String) { scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(text) } }
 
     // ── 검색 ──
+    // ── 검색 (스크롤하면 다음 페이지를 이어서 가져옴) ──
+    /** 테스트에서 바꿔 끼울 수 있게 분리 */
+    var searcher: (String) -> ResultPage = { YouTube.search(it) }
+    var resolver: (String) -> Pair<String, List<Track>> = { YouTube.resolve(it) }
+    var io: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO
+
+    private var nextPage: (() -> ResultPage)? = null
+    var hasMore by mutableStateOf(false)
+    var loadingMore by mutableStateOf(false)
+    var moreError by mutableStateOf<String?>(null)
+    /** 검색할 때마다 증가 → 이전 검색의 늦게 도착한 페이지가 섞이지 않게, 목록도 맨 위로 */
+    var searchGen by mutableIntStateOf(0)
+
+    private fun setPaging(next: (() -> ResultPage)?) {
+        nextPage = next; hasMore = next != null; moreError = null; loadingMore = false
+    }
+
     fun submit() {
         val q = query.trim()
         if (q.isEmpty()) return
-        tab = 0; loading = true; message = null; results = emptyList()
+        val gen = ++searchGen
+        tab = 0; loading = true; message = null; results = emptyList(); setPaging(null)
         scope.launch {
             runCatching {
-                withContext(Dispatchers.IO) {
+                withContext(io) {
                     val url = YouTube.findUrl(q)
-                    if (url != null) YouTube.resolve(url) else q to YouTube.search(q)
+                    if (url != null) resolver(url).let { (t, l) -> Triple(t, l, null) }
+                    else searcher(q).let { p -> Triple(q, p.tracks.distinctBy { it.id }, p.more) }
                 }
-            }.onSuccess { (title, list) ->
-                resultsTitle = title; results = list
+            }.onSuccess { (title, list, more) ->
+                if (gen != searchGen) return@onSuccess
+                resultsTitle = title; results = list; setPaging(more)
                 if (list.isEmpty()) message = "결과가 없습니다."
-            }.onFailure { message = "불러오기 실패: ${it.message}" }
-            loading = false
+            }.onFailure { if (gen == searchGen) message = "불러오기 실패: ${it.message}" }
+            if (gen == searchGen) loading = false
+        }
+    }
+
+    /** 다음 페이지 불러오기(목록 끝 근처에 오면 자동 호출) */
+    fun loadMore() {
+        val next = nextPage ?: return
+        if (loadingMore || loading) return
+        val gen = searchGen
+        loadingMore = true; moreError = null
+        scope.launch {
+            runCatching { withContext(io) { next() } }
+                .onSuccess { p ->
+                    if (gen != searchGen) return@onSuccess
+                    val seen = results.mapTo(HashSet()) { it.id }
+                    results = results + p.tracks.filter { seen.add(it.id) } // 중복 제거
+                    nextPage = p.more; hasMore = p.more != null
+                }
+                .onFailure { if (gen == searchGen) moreError = "더 불러오기 실패: ${it.message}" }
+            if (gen == searchGen) loadingMore = false
         }
     }
 
@@ -204,7 +245,7 @@ class AppState(private val scope: CoroutineScope, private val snackbar: Snackbar
                     when {
                         list.isEmpty() -> toast("곡이 없습니다")
                         list.size == 1 -> playNow(list[0])
-                        else -> { results = list; resultsTitle = title; tab = 0; setQueue(list, 0) }
+                        else -> { searchGen++; setPaging(null); results = list; resultsTitle = title; tab = 0; setQueue(list, 0) }
                     }
                 }.onFailure { toast("실패: ${it.message}") }
         }
@@ -433,9 +474,24 @@ fun ResultsView(s: AppState) {
         s.results.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
             Text(s.message ?: "", color = Sub, fontSize = 14.sp)
         }
-        else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
+        else -> key(s.searchGen) { ResultsList(s) }
+    }
+}
+
+@Composable
+fun ResultsList(s: AppState) {
+    val listState = rememberLazyListState()
+    // 끝에서 5개 이내로 내려오면 다음 페이지 요청
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            info.totalItemsCount > 0 && last >= info.totalItemsCount - 5
+        }.collect { nearEnd -> if (nearEnd && s.hasMore && s.moreError == null) s.loadMore() }
+    }
+    LazyColumn(Modifier.fillMaxSize().testTag("resultsList"), state = listState, contentPadding = PaddingValues(8.dp)) {
             item {
-                HeaderBar("${s.resultsTitle.ifEmpty { "검색 결과" }} · ${s.results.size}곡") {
+                HeaderBar("${s.resultsTitle.ifEmpty { "검색 결과" }} · ${s.results.size}곡" + if (s.hasMore) "+" else "") {
                     Chip("전체 재생") { s.setQueue(s.results, 0) }
                     Chip("대기열에 추가") { s.enqueue(s.results) }
                     Chip("재생목록에 추가") { s.askAdd(s.results) }
@@ -451,6 +507,25 @@ fun ResultsView(s: AppState) {
                     TrackMenu(t, s)
                 }
             }
+            item(key = "footer") { ResultsFooter(s) }
+        }
+}
+
+@Composable
+fun ResultsFooter(s: AppState) {
+    Box(Modifier.fillMaxWidth().padding(16.dp).testTag("resultsFooter"), contentAlignment = Alignment.Center) {
+        when {
+            s.loadingMore -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(18.dp), color = Accent, strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("더 불러오는 중…", color = Sub, fontSize = 13.sp)
+            }
+            s.moreError != null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(s.moreError!!, color = Sub, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Chip("다시 시도") { s.loadMore() }
+            }
+            s.hasMore -> Chip("결과 더 보기") { s.loadMore() }
+            else -> Text("마지막 결과입니다", color = Sub, fontSize = 12.sp)
         }
     }
 }

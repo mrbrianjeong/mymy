@@ -44,6 +44,21 @@ fun main() {
     val search = SearchInfo.getInfo(yt, yt.searchQHFactory.fromQuery("아이유 밤편지 커버", listOf(YoutubeSearchQueryHandlerFactory.VIDEOS), ""))
     val items = search.relatedItems.filterIsInstance<StreamInfoItem>()
     println("PROBE search results: ${items.size}")
+    // 검색 다음 페이지(무한 스크롤) 실제 동작 확인
+    run {
+        val handler = yt.searchQHFactory.fromQuery("아이유 밤편지 커버", listOf(YoutubeSearchQueryHandlerFactory.VIDEOS), "")
+        var page = search.nextPage
+        val seen = items.map { it.url }.toMutableSet()
+        var n = 1
+        while (page != null && n < 4) {
+            val more = SearchInfo.getMoreItems(yt, handler, page)
+            val vids = more.items.filterIsInstance<StreamInfoItem>()
+            val fresh = vids.count { seen.add(it.url) }
+            n++
+            println("PROBE search page $n: ${vids.size} videos, new ${fresh}, total ${seen.size}, hasNext=${more.hasNextPage()}")
+            page = if (more.hasNextPage()) more.nextPage else null
+        }
+    }
     items.take(3).forEach { println("PROBE  - ${it.name} | ${it.uploaderName} | ${it.duration}s | ${it.url}") }
     var ok = 0
     for (item in items.take(3)) {

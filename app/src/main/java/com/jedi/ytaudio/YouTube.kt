@@ -68,6 +68,9 @@ data class Track(val id: String, val title: String, val channel: String, val dur
     }
 }
 
+/** 검색 결과 한 페이지. more가 null이면 마지막 페이지 */
+class ResultPage(val tracks: List<Track>, val more: (() -> ResultPage)?)
+
 /** NewPipeExtractor가 쓰는 HTTP 구현 */
 object HttpDownloader : Downloader() {
     val client: OkHttpClient = OkHttpClient.Builder()
@@ -113,10 +116,26 @@ object YouTube {
         return Track(id, name ?: id, uploaderName ?: "", duration.coerceAtLeast(0))
     }
 
-    fun search(query: String): List<Track> {
+    /** 검색 첫 페이지. 결과의 more()를 부르면 다음 페이지를 가져온다(유튜브 검색은 한 번에 약 20개) */
+    fun search(query: String): ResultPage {
         val handler = yt.searchQHFactory.fromQuery(query, listOf(YoutubeSearchQueryHandlerFactory.VIDEOS), "")
         val info = SearchInfo.getInfo(yt, handler)
-        return info.relatedItems.filterIsInstance<StreamInfoItem>().mapNotNull { it.toTrack() }
+        return ResultPage(
+            info.relatedItems.filterIsInstance<StreamInfoItem>().mapNotNull { it.toTrack() },
+            nextLoader(handler, info.nextPage),
+        )
+    }
+
+    private fun nextLoader(handler: org.schabi.newpipe.extractor.search.SearchQueryHandler,
+                           page: org.schabi.newpipe.extractor.Page?): (() -> ResultPage)? {
+        if (page == null) return null
+        return {
+            val more = SearchInfo.getMoreItems(yt, handler, page)
+            ResultPage(
+                more.items.filterIsInstance<StreamInfoItem>().mapNotNull { it.toTrack() },
+                if (more.hasNextPage()) nextLoader(handler, more.nextPage) else null,
+            )
+        }
     }
 
     /** 공유된 텍스트에서 유튜브 URL을 뽑는다 */
