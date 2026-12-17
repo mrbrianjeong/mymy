@@ -380,7 +380,7 @@ val TAB_TITLES = listOf("검색", "대기열", "재생목록", "저장됨")
 /** 화면 위 정보 줄 + 버튼들(폭이 모자라면 다음 줄로 넘어감) */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun HeaderBar(info: String, chips: @Composable FlowRowScope.() -> Unit) {
+fun HeaderBar(info: String, chips: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(4.dp, 0.dp, 4.dp, 8.dp)) {
         Text(info, color = Sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 6.dp))
         FlowRow(Modifier.fillMaxWidth().testTag("headerChips"),
