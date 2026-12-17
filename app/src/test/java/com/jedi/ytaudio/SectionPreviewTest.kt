@@ -26,7 +26,7 @@ import org.robolectric.annotation.Config
  * 유튜브에서 받는 두 형식(m4a/AAC fragmented MP4, webm/Opus)으로 모두 확인한다.
  */
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [34], application = Application::class)
+@Config(sdk = [35], application = Application::class)
 class SectionPreviewTest {
     @get:Rule
     val codecs: ShadowMediaCodecConfig = ShadowMediaCodecConfig.forAllSupportedMimeTypes()
