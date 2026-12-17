@@ -42,6 +42,7 @@ class SectionPreviewTest {
         p.setMediaItem(MediaItem.fromUri(Uri.parse(url.toString())))
         p.prepare()
         TestPlayerRunHelper.run(p).untilState(Player.STATE_READY)
+        assertTrue("$name: 곡 길이를 알아야 함(유튜브 m4a는 sidx 포함)", p.duration in 9900..10100)
         player = p
         return p
     }
@@ -106,17 +107,30 @@ class SectionPreviewTest {
         preview.release()
     }
 
-    /** 구간 끝이 곡 끝과 같으면 곡이 끝날 때 미리듣기가 종료된다 */
+    /** 구간 끝이 곡 끝과 같으면 곡 끝까지 재생하고 미리듣기가 종료된다 */
     @Test
     fun keepMode_untilSongEnd_finishes() {
-        val p = load(files[0])
+        for (f in files) {
+        val p = load(f)
         val preview = SectionPreview(p)
         var finished = false
         preview.onFinished = { finished = true }
         preview.start(8000, p.duration, cut = false)
         TestPlayerRunHelper.run(p).untilState(Player.STATE_ENDED)
         TestPlayerRunHelper.run(p).untilPendingCommandsAreFullyHandled()
-        assertTrue("곡 끝에서 완료 콜백", finished)
+        assertTrue("$f: 곡 끝에서 완료 콜백", finished)
+        preview.release()
+        }
+    }
+
+    /** 잘못된 구간(끝 ≤ 시작)이면 바로 멈추지 않고 재생한다 */
+    @Test
+    fun invalidRange_doesNotStopImmediately() {
+        val p = load(files[0])
+        val preview = SectionPreview(p)
+        preview.start(3000, 3000, cut = false)
+        TestPlayerRunHelper.play(p).untilPosition(0, 5000)
+        assertTrue("계속 재생 중이어야 함", p.playWhenReady)
         preview.release()
     }
 }

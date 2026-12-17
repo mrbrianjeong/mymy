@@ -39,7 +39,7 @@ class SectionPreview(private val player: ExoPlayer) {
             player.seekTo(startMs)
             // 구간 끝이 곡 끝이면 예약하지 않는다(곡 끝 직전에 멈춰 버리는 문제). 곡이 끝나면 endListener가 종료 처리
             val dur = player.duration
-            val toSongEnd = dur != C.TIME_UNSET && endMs >= dur - END_MARGIN_MS
+            val toSongEnd = endMs <= startMs || (dur != C.TIME_UNSET && endMs >= dur - END_MARGIN_MS)
             if (!toSongEnd) schedule(endMs) { player.pause(); finish() }
         } else {
             val from = (startMs - leadInMs).coerceAtLeast(0)

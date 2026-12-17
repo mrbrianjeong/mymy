@@ -152,7 +152,11 @@ fun EditorDialog(s: AppState, item: Downloads.Saved, onClose: () -> Unit) {
     LaunchedEffect(player) {
         preview.onFinished = { previewing = false }
         while (true) {
-            if (duration <= 0 && player.duration > 0) duration = player.duration
+            if (duration <= 0) {
+                // 길이 정보가 없는 파일이면 곡 정보의 길이를 쓴다
+                if (player.duration > 0) duration = player.duration
+                else if (player.playbackState == Player.STATE_READY && item.track.duration > 0) duration = item.track.duration * 1000
+            }
             position = player.currentPosition
             playing = player.isPlaying
             delay(50)
