@@ -198,7 +198,7 @@ class ScreenshotTest {
     fun smallPhoneLargeFont_results_nothingCut() {
         show { results = sample; resultsTitle = "밤편지 커버"; query = "밤편지 커버"; message = null }
         shot("12_results_360dp_font130")
-        assertNothingCut(listOf("전체 재생", "대기열에 추가", "재생목록으로", "모두 저장"))
+        assertNothingCut(listOf("전체 재생", "대기열에 추가", "재생목록에 추가", "모두 저장"))
     }
 
     @Test
@@ -206,7 +206,7 @@ class ScreenshotTest {
     fun smallPhoneLargeFont_queue_nothingCut() {
         show { queue = sample; index = 1; tab = 1; isPlaying = true; duration = 297_000; position = 83_000 }
         shot("13_queue_360dp_font130")
-        assertNothingCut(listOf("재생목록으로", "모두 저장", "비우기"))
+        assertNothingCut(listOf("재생목록에 추가", "모두 저장", "비우기"))
     }
 
     @Test
@@ -215,7 +215,7 @@ class ScreenshotTest {
         sample.take(3).forEachIndexed { i, t -> Downloads.saved[t.id] = Downloads.Saved(t, "file:///x/$i.m4a", 4_200_000L, 1000L + i) }
         show { tab = 3 }
         shot("14_saved_360dp_font130")
-        assertNothingCut(listOf("전체 재생", "셔플 재생"))
+        assertNothingCut(listOf("전체 재생", "셔플 재생", "재생목록에 추가"))
     }
 
     @Test fun editor() {

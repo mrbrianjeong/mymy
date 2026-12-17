@@ -137,9 +137,7 @@ class AppState(private val scope: CoroutineScope, private val snackbar: Snackbar
 
     var lists by mutableStateOf(Store.loadLists())
     var openList by mutableStateOf<String?>(null)
-    var addTarget by mutableStateOf<Track?>(null)          // '플레이리스트에 추가' 대화상자
-    var saveTarget by mutableStateOf<List<Track>?>(null)   // '플레이리스트로 저장' 대화상자
-    var saveDefault by mutableStateOf("")
+    var addTarget by mutableStateOf<List<Track>?>(null)    // '재생목록에 추가' 대화상자(한 곡 또는 여러 곡)
     var editing by mutableStateOf<Downloads.Saved?>(null)     // 구간 편집 화면
     var showSettings by mutableStateOf(false)
 
@@ -293,20 +291,28 @@ class AppState(private val scope: CoroutineScope, private val snackbar: Snackbar
         else (f + t).also { toast("즐겨찾기에 추가") }
         commit(m)
     }
-    fun addTracks(name: String, tracks: List<Track>) {
+    /** 재생목록에 곡 추가(이미 있는 곡은 건너뜀). 새 이름이면 목록을 만든다. 추가한 곡 수를 돌려준다 */
+    fun addTracks(name: String, tracks: List<Track>): Int {
         val m = copy()
         val cur = m[name].orEmpty()
-        m[name] = cur + tracks.filter { t -> cur.none { it.id == t.id } }
-        commit(m); toast("'$name'에 저장했습니다")
+        val add = tracks.filter { t -> cur.none { it.id == t.id } }.distinctBy { it.id }
+        m[name] = cur + add
+        commit(m)
+        toast(when {
+            tracks.isEmpty() -> "'$name' 재생목록을 만들었습니다"
+            add.isEmpty() -> "이미 '$name'에 들어 있습니다"
+            else -> "'$name'에 ${add.size}곡 추가했습니다"
+        })
+        return add.size
+    }
+    fun askAdd(tracks: List<Track>) {
+        if (tracks.isEmpty()) return toast("추가할 곡이 없습니다")
+        addTarget = tracks
     }
     fun removeFromList(name: String, i: Int) { val m = copy(); m[name] = m[name].orEmpty().filterIndexed { j, _ -> j != i }; commit(m) }
     fun deleteList(name: String) {
         if (name == Store.FAVORITES) return toast("즐겨찾기는 삭제할 수 없습니다")
         val m = copy(); m.remove(name); commit(m); openList = null
-    }
-    fun askSave(tracks: List<Track>, def: String) {
-        if (tracks.isEmpty()) return toast("저장할 곡이 없습니다")
-        saveTarget = tracks; saveDefault = def
     }
 }
 
@@ -347,7 +353,6 @@ fun AppScreen(s: AppState, snackbar: SnackbarHostState) {
             }
         }
     }
-    SaveDialog(s)
     AddToListDialog(s)
     s.editing?.let { item -> EditorDialog(s, item) { s.editing = null } }
     if (s.showSettings) SettingsDialog { s.showSettings = false }
@@ -433,7 +438,7 @@ fun ResultsView(s: AppState) {
                 HeaderBar("${s.resultsTitle.ifEmpty { "검색 결과" }} · ${s.results.size}곡") {
                     Chip("전체 재생") { s.setQueue(s.results, 0) }
                     Chip("대기열에 추가") { s.enqueue(s.results) }
-                    Chip("재생목록으로") { s.askSave(s.results, s.resultsTitle) }
+                    Chip("재생목록에 추가") { s.askAdd(s.results) }
                     Chip("모두 저장") { s.download(s.results) }
                 }
             }
@@ -443,7 +448,7 @@ fun ResultsView(s: AppState) {
                     val fav = s.isFav(t.id)
                     SmallIcon(if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, "즐겨찾기", if (fav) Accent else Sub) { s.toggleFav(t) }
                     DownloadButton(t, s)
-                    MoreMenu(t, s)
+                    TrackMenu(t, s)
                 }
             }
         }
@@ -459,16 +464,18 @@ fun QueueView(s: AppState) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
         item {
             HeaderBar("대기열 · ${s.queue.size}곡 · ${fmt(s.queue.sumOf { it.duration } * 1000)}") {
-                Chip("재생목록으로") { s.askSave(s.queue, "내 대기열") }
+                Chip("재생목록에 추가") { s.askAdd(s.queue) }
                 Chip("모두 저장") { s.download(s.queue) }
                 Chip("비우기") { s.clearQueue() }
             }
         }
         itemsIndexed(s.queue, key = { i, t -> "$i-${t.id}" }) { i, t ->
             TrackRow(t, highlight = i == s.index, onClick = { s.playAt(i) }) {
-                SmallIcon(Icons.Filled.KeyboardArrowUp, "위로") { s.moveUp(i) }
                 DownloadButton(t, s)
-                SmallIcon(Icons.Filled.Close, "제거") { s.removeAt(i) }
+                SmallIcon(Icons.Filled.Close, "대기열에서 제거") { s.removeAt(i) }
+                TrackMenu(t, s, queueOps = false, extra = listOfNotNull(
+                    if (i > 0) MenuAction("위로 이동", Icons.Filled.KeyboardArrowUp) { s.moveUp(i) } else null,
+                ))
             }
         }
     }
@@ -514,9 +521,9 @@ fun ListsView(s: AppState) {
         }
         itemsIndexed(tracks, key = { i, t -> "$i-${t.id}" }) { i, t ->
             TrackRow(t, onClick = { s.setQueue(tracks, i) }) {
-                SmallIcon(Icons.Filled.Add, "대기열에 추가") { s.enqueue(listOf(t)) }
                 DownloadButton(t, s)
-                SmallIcon(Icons.Filled.Close, "빼기") { s.removeFromList(name, i) }
+                SmallIcon(Icons.Filled.Close, "이 목록에서 빼기") { s.removeFromList(name, i) }
+                TrackMenu(t, s)
             }
         }
     }
@@ -536,16 +543,29 @@ fun DownloadButton(t: Track, s: AppState) {
     }
 }
 
+data class MenuAction(val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector, val onClick: () -> Unit)
+
+/** 곡 ⋮ 메뉴: 어느 화면에서든 같은 위치에서 재생목록 추가·즐겨찾기 등을 할 수 있게 */
 @Composable
-fun MoreMenu(t: Track, s: AppState) {
+fun TrackMenu(t: Track, s: AppState, queueOps: Boolean = true, extra: List<MenuAction> = emptyList()) {
     var open by remember { mutableStateOf(false) }
+    val fav = s.isFav(t.id)
+    val items = buildList {
+        if (queueOps) {
+            add(MenuAction("다음에 재생", Icons.Filled.QueuePlayNext) { s.playNext(t) })
+            add(MenuAction("대기열에 추가", Icons.Filled.Add) { s.enqueue(listOf(t)) })
+        }
+        add(MenuAction("재생목록에 추가", Icons.Filled.PlaylistAdd) { s.askAdd(listOf(t)) })
+        add(MenuAction(if (fav) "즐겨찾기 해제" else "즐겨찾기 추가", if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder) { s.toggleFav(t) })
+        addAll(extra)
+    }
     Box {
         SmallIcon(Icons.Filled.MoreVert, "더보기") { open = true }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text("다음에 재생") }, leadingIcon = { Icon(Icons.Filled.QueuePlayNext, null) },
-                onClick = { open = false; s.playNext(t) })
-            DropdownMenuItem(text = { Text("재생목록에 추가") }, leadingIcon = { Icon(Icons.Filled.PlaylistAdd, null) },
-                onClick = { open = false; s.addTarget = t })
+            items.forEach { m ->
+                DropdownMenuItem(text = { Text(m.label) }, leadingIcon = { Icon(m.icon, null) },
+                    onClick = { open = false; m.onClick() })
+            }
         }
     }
 }
@@ -570,6 +590,7 @@ fun SavedView(s: AppState) {
             HeaderBar("저장됨 · ${items.size}곡 · %.1fMB".format(mb) + if (active > 0) " · ${active}곡 저장 중" else "") {
                 Chip("전체 재생") { s.setQueue(tracks, 0) }
                 Chip("셔플 재생") { s.setQueue(tracks.shuffled(), 0) }
+                Chip("재생목록에 추가") { s.askAdd(tracks) }
             }
             Text(where + "  · 변경", color = Sub, fontSize = 12.sp,
                 modifier = Modifier.fillMaxWidth().clickable { s.showSettings = true }.padding(4.dp, 0.dp, 4.dp, 8.dp))
@@ -579,7 +600,7 @@ fun SavedView(s: AppState) {
             TrackRow(it.track, onClick = { s.setQueue(tracks, i) }) {
                 SmallIcon(Icons.Filled.Add, "대기열에 추가") { s.enqueue(listOf(it.track)) }
                 SmallIcon(Icons.Filled.ContentCut, "구간 편집") { s.editing = it }
-                SmallIcon(Icons.Filled.Delete, "파일 삭제") { confirm = true }
+                TrackMenu(it.track, s, extra = listOf(MenuAction("파일 삭제", Icons.Filled.Delete) { confirm = true }))
             }
             if (confirm) AlertDialog(
                 onDismissRequest = { confirm = false },
@@ -609,6 +630,7 @@ fun PlayerBar(s: AppState) {
                 }
                 if (t != null) {
                     DownloadButton(t, s)
+                    SmallIcon(Icons.Filled.PlaylistAdd, "재생목록에 추가") { s.askAdd(listOf(t)) }
                     val fav = s.isFav(t.id)
                     IconButton(onClick = { s.toggleFav(t) }) {
                         Icon(if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, "즐겨찾기", tint = if (fav) Accent else Sub)
@@ -674,35 +696,64 @@ fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onOk: (Str
     )
 }
 
-@Composable
-fun SaveDialog(s: AppState) {
-    val tracks = s.saveTarget ?: return
-    NameDialog("재생목록으로 저장 (${tracks.size}곡)", s.saveDefault, onDismiss = { s.saveTarget = null }) { n ->
-        s.saveTarget = null
-        s.addTracks(n, tracks)
-    }
-}
 
 @Composable
 fun AddToListDialog(s: AppState) {
-    val t = s.addTarget ?: return
-    var newName by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = { s.addTarget = null },
-        title = { Text("재생목록에 추가") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                s.lists.keys.forEach { n ->
-                    TextButton(onClick = { s.addTracks(n, listOf(t)); s.addTarget = null }, modifier = Modifier.fillMaxWidth()) {
-                        Text(n, modifier = Modifier.fillMaxWidth())
+    val tracks = s.addTarget ?: return
+    var creating by remember(tracks) { mutableStateOf(false) }
+    var newName by remember(tracks) { mutableStateOf("") }
+    val close = { s.addTarget = null }
+    androidx.compose.ui.window.Dialog(onDismissRequest = close) {
+        Surface(shape = RoundedCornerShape(16.dp), color = Panel, modifier = Modifier.fillMaxWidth().testTag("addToListDialog")) {
+            Column(Modifier.padding(20.dp)) {
+                Text("재생목록에 추가", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text(if (tracks.size == 1) tracks[0].title else "${tracks.size}곡", color = Sub, fontSize = 13.sp,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
+                Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                    s.lists.forEach { (n, ts) ->
+                        val have = tracks.count { t -> ts.any { it.id == t.id } }
+                        val all = have == tracks.size
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).testTag("addToList_$n")
+                                .clickable(enabled = !all) { s.addTracks(n, tracks); close() }.padding(10.dp, 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(if (n == Store.FAVORITES) Icons.Filled.Favorite else Icons.Filled.QueueMusic, null, tint = Accent)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(n, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${ts.size}곡", color = Sub, fontSize = 12.sp)
+                            }
+                            Text(when { all -> "추가됨"; have > 0 -> "${tracks.size - have}곡 추가"; else -> "추가" },
+                                color = if (all) Sub else Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
-                OutlinedTextField(newName, { newName = it }, singleLine = true, placeholder = { Text("새 재생목록 이름") })
+                HorizontalDivider(color = Line, modifier = Modifier.padding(vertical = 8.dp))
+                if (!creating) {
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).testTag("newListButton")
+                            .clickable { creating = true }.padding(10.dp, 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Filled.Add, null, tint = Accent)
+                        Spacer(Modifier.width(12.dp))
+                        Text("새 재생목록 만들기", color = Accent, fontWeight = FontWeight.SemiBold)
+                    }
+                } else {
+                    OutlinedTextField(newName, { newName = it }, singleLine = true, label = { Text("새 재생목록 이름") },
+                        modifier = Modifier.fillMaxWidth().testTag("newListField"))
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { creating = false; newName = "" }) { Text("취소") }
+                        Spacer(Modifier.width(8.dp))
+                        Button(onClick = { s.addTracks(newName.trim(), tracks); close() }, enabled = newName.isNotBlank(),
+                            modifier = Modifier.testTag("newListCreate")) { Text("만들고 추가") }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = close) { Text("닫기") }
+                }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { if (newName.isNotBlank()) { s.addTracks(newName.trim(), listOf(t)); s.addTarget = null } }) { Text("새로 만들어 추가") }
-        },
-        dismissButton = { TextButton(onClick = { s.addTarget = null }) { Text("닫기") } },
-    )
+        }
+    }
 }
