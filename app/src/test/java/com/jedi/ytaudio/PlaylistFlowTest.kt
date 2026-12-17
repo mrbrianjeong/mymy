@@ -93,7 +93,7 @@ class PlaylistFlowTest {
         show { tab = 3 }
         compose.onAllNodesWithContentDescription("더보기")[0].performClick(); settle()
         captureScreenRoboImage("$out/17_saved_menu.png")
-        compose.onNodeWithText("재생목록에 추가").tapMenuItem(); settle()
+        compose.onNodeWithTag("menu_재생목록에 추가").tapMenuItem(); settle()
         compose.onNodeWithTag("addToList_드라이브").performClick(); settle()
         assertEquals(listOf(sample[0].id), ids("드라이브")) // 가장 최근 저장한 곡이 맨 위
     }
@@ -119,7 +119,7 @@ class PlaylistFlowTest {
         show { queue = sample; index = 0; tab = 1 }
         compose.onAllNodesWithContentDescription("더보기")[2].performClick(); settle()
         captureScreenRoboImage("$out/18_queue_menu.png")
-        compose.onNode(hasText("재생목록에 추가")).tapMenuItem(); settle()
+        compose.onNodeWithTag("menu_재생목록에 추가").tapMenuItem(); settle()
         compose.onNodeWithTag("addToList_드라이브").performClick(); settle()
         assertEquals(listOf(sample[2].id), ids("드라이브"))
     }
@@ -129,7 +129,7 @@ class PlaylistFlowTest {
     fun result_menu_createNewList() {
         show { results = sample; message = null }
         compose.onAllNodesWithContentDescription("더보기")[1].performClick(); settle()
-        compose.onNodeWithText("재생목록에 추가").tapMenuItem(); settle()
+        compose.onNodeWithTag("menu_재생목록에 추가").tapMenuItem(); settle()
         compose.onNodeWithTag("newListButton").performClick(); settle()
         compose.onNodeWithTag("newListCreate").assertIsNotEnabled()  // 이름 없으면 비활성
         compose.onNodeWithTag("newListField").performTextInput("운동할 때"); settle()

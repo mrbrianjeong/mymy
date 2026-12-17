@@ -564,6 +564,7 @@ fun TrackMenu(t: Track, s: AppState, queueOps: Boolean = true, extra: List<MenuA
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             items.forEach { m ->
                 DropdownMenuItem(text = { Text(m.label) }, leadingIcon = { Icon(m.icon, null) },
+                    modifier = Modifier.testTag("menu_${m.label}"),
                     onClick = { open = false; m.onClick() })
             }
         }
