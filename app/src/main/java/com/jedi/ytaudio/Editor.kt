@@ -27,6 +27,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -265,11 +266,7 @@ fun EditorDialog(s: AppState, item: Downloads.Saved, onClose: () -> Unit) {
                     if (waveLoading) Text("파형 분석 중…", color = ESub, fontSize = 12.sp, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp))
                 }
 
-                RangeSlider(
-                    value = range,
-                    onValueChange = { r -> if (duration <= 0 || (r.endInclusive - r.start) * duration >= 500) range = r },
-                    colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = EAccent),
-                )
+                SectionSlider(range) { r -> if (duration <= 0 || (r.endInclusive - r.start) * duration >= 500) range = r }
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TimeAdjust("시작", startMs, { setStart(it) }, { setStart(position) })
@@ -328,6 +325,24 @@ fun EditorDialog(s: AppState, item: Downloads.Saved, onClose: () -> Unit) {
             }
         }
     }
+}
+
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SectionSlider(range: ClosedFloatingPointRange<Float>, onChange: (ClosedFloatingPointRange<Float>) -> Unit) {
+    val colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = EAccent, inactiveTrackColor = Color(0xFF2A2E36))
+    val thumb: @Composable (RangeSliderState) -> Unit = {
+        Box(Modifier.size(20.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color.White))
+    }
+    RangeSlider(
+        value = range, onValueChange = onChange, colors = colors,
+        modifier = Modifier.fillMaxWidth().testTag("sectionSlider"),
+        startThumb = thumb, endThumb = thumb,
+        track = { st ->
+            SliderDefaults.Track(rangeSliderState = st, modifier = Modifier.height(6.dp), colors = colors,
+                drawStopIndicator = null, thumbTrackGapSize = 0.dp, trackInsideCornerSize = 3.dp)
+        },
+    )
 }
 
 @Composable

@@ -51,6 +51,8 @@ android {
                 it.dependsOn(copyRobolectricRuntime)
                 it.systemProperty("robolectric.offline", "true")
                 it.systemProperty("robolectric.dependency.dir", robolectricDir.get().asFile.absolutePath)
+                it.systemProperty("roborazzi.test.record", "true")
+                it.maxHeapSize = "3g"
                 it.testLogging {
                     events("passed", "failed", "skipped")
                     exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
@@ -76,6 +78,8 @@ dependencies {
     implementation("androidx.media3:media3-transformer:$media3")
 
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    testImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    debugImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
@@ -93,4 +97,8 @@ dependencies {
     testImplementation("androidx.test.ext:junit:1.2.1")
     testImplementation("androidx.media3:media3-test-utils:$media3")
     testImplementation("androidx.media3:media3-test-utils-robolectric:$media3")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.46.1")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.46.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

@@ -31,6 +31,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,13 +71,7 @@ class MainActivity : ComponentActivity() {
         }
         handleIntent(intent)
         setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = Accent, onPrimary = Color.White, background = Bg, surface = Bg,
-                    surfaceVariant = Panel, onSurface = Color(0xFFE8EAED), onSurfaceVariant = Sub,
-                    surfaceContainer = Panel, surfaceContainerHigh = Panel,
-                )
-            ) { AppScreen(state, snackbar) }
+            MyMyTheme { AppScreen(state, snackbar) }
         }
     }
 
@@ -105,6 +100,18 @@ class MainActivity : ComponentActivity() {
         future = null
         super.onStop()
     }
+}
+
+@Composable
+fun MyMyTheme(content: @Composable () -> Unit) {
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = Accent, onPrimary = Color.White, background = Bg, surface = Bg,
+            surfaceVariant = Panel, onSurface = Color(0xFFE8EAED), onSurfaceVariant = Sub,
+            surfaceContainer = Panel, surfaceContainerHigh = Panel,
+        ),
+        content = content,
+    )
 }
 
 // ───────────────────────── 상태 ─────────────────────────
@@ -349,18 +356,19 @@ fun AppScreen(s: AppState, snackbar: SnackbarHostState) {
 @Composable
 fun SearchBox(s: AppState) {
     val focus = LocalFocusManager.current
-    Row(Modifier.fillMaxWidth().padding(12.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(12.dp, 10.dp, 4.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
         OutlinedTextField(
             value = s.query, onValueChange = { s.query = it },
-            modifier = Modifier.weight(1f), singleLine = true,
-            placeholder = { Text("노래·커버 검색 또는 유튜브 URL", color = Sub) },
+            modifier = Modifier.weight(1f).height(56.dp).testTag("searchField"), singleLine = true,
+            textStyle = LocalTextStyle.current.copy(fontSize = 15.sp),
+            placeholder = { Text("노래 검색 · 유튜브 URL", color = Sub, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             shape = RoundedCornerShape(12.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); s.submit() }),
             trailingIcon = { if (s.query.isNotEmpty()) IconButton(onClick = { s.query = "" }) { Icon(Icons.Filled.Close, "지우기") } },
         )
         Spacer(Modifier.width(8.dp))
-        FilledIconButton(onClick = { focus.clearFocus(); s.submit() }, modifier = Modifier.size(52.dp), shape = RoundedCornerShape(12.dp)) {
+        FilledIconButton(onClick = { focus.clearFocus(); s.submit() }, modifier = Modifier.size(56.dp).testTag("searchButton"), shape = RoundedCornerShape(12.dp)) {
             Icon(Icons.Filled.Search, "검색")
         }
         IconButton(onClick = { s.showSettings = true }) { Icon(Icons.Filled.Settings, "설정", tint = Sub) }
@@ -600,12 +608,11 @@ fun PlayerBar(s: AppState) {
                 }
             }
             val dur = s.duration.coerceAtLeast(1)
-            Slider(
+            SeekSlider(
                 value = if (dragging) dragValue else (s.position.toFloat() / dur).coerceIn(0f, 1f),
+                enabled = t != null,
                 onValueChange = { dragging = true; dragValue = it },
                 onValueChangeFinished = { s.seek((dragValue * dur).toLong()); dragging = false },
-                colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent, inactiveTrackColor = Line),
-                modifier = Modifier.height(28.dp),
             )
             Row(Modifier.fillMaxWidth()) {
                 Text(fmt(if (dragging) (dragValue * dur).toLong() else s.position), color = Sub, fontSize = 11.sp)
@@ -628,6 +635,23 @@ fun PlayerBar(s: AppState) {
             }
         }
     }
+}
+
+/** 얇은 트랙 + 동그란 손잡이 슬라이더 (Material3 기본의 막대 손잡이·끝점 표시 제거) */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SeekSlider(value: Float, enabled: Boolean, onValueChange: (Float) -> Unit, onValueChangeFinished: () -> Unit) {
+    val colors = SliderDefaults.colors(thumbColor = Accent, activeTrackColor = Accent, inactiveTrackColor = Line,
+        disabledThumbColor = Line, disabledActiveTrackColor = Line, disabledInactiveTrackColor = Line)
+    Slider(
+        value = value, onValueChange = onValueChange, onValueChangeFinished = onValueChangeFinished,
+        enabled = enabled, colors = colors, modifier = Modifier.fillMaxWidth().height(28.dp).testTag("seekSlider"),
+        thumb = { Box(Modifier.size(14.dp).clip(CircleShape).background(if (enabled) Accent else Line)) },
+        track = { st ->
+            SliderDefaults.Track(sliderState = st, modifier = Modifier.height(4.dp), enabled = enabled, colors = colors,
+                drawStopIndicator = null, thumbTrackGapSize = 0.dp, trackInsideCornerSize = 2.dp)
+        },
+    )
 }
 
 @Composable

@@ -1,8 +1,15 @@
 name: Build APK
+# push → 테스트 + 화면 캡처 + APK 빌드 → 'preview'(사전 확인용)에만 올림
+# 화면과 기능을 확인한 뒤 수동 실행(release=true) → 'latest'(배포)로 올림
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release:
+        description: "검증 완료 → latest로 배포"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -20,15 +27,13 @@ jobs:
         with:
           gradle-version: "8.11.1"
 
-      - name: Unit tests (구간 미리듣기 등)
-        run: gradle :app:testReleaseUnitTest --no-daemon
+      - name: Unit + UI tests, screenshots (기능·디자인 검증)
+        run: gradle :app:testDebugUnitTest --no-daemon
 
-      - name: Upload test report
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test-report
-          path: app/build/reports/tests/
+      - name: Pack screenshots
+        if: always()
+        run: |
+          cd app/build/screenshots 2>/dev/null && zip -q ../../../screenshots.zip *.png && ls -1 || echo "no screenshots"
 
       - name: Prepare signing key
         env:
@@ -40,29 +45,34 @@ jobs:
           else
             echo "::warning::KEYSTORE_BASE64 secret이 없어 임시 키로 서명합니다. 이 APK는 이전 버전 위에 덮어 설치되지 않습니다."
             keytool -genkeypair -keystore app/release.jks -storepass android -keypass android -alias ytaudio \
-              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=YT Audio"
+              -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=MyMy"
           fi
 
       - name: Build release APK
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: gradle :app:assembleRelease --no-daemon --stacktrace
+        run: |
+          gradle :app:assembleRelease --no-daemon --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk MyMy.apk
 
-      - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk MyMy.apk
+      - name: Publish preview (검증용, 배포 아님)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete preview --yes --cleanup-tag || true
+          files=""; for f in MyMy.apk screenshots.zip; do [ -f "$f" ] && files="$files $f"; done
+          [ -n "$files" ] && gh release create preview $files --prerelease --title "검증용 빌드 #${{ github.run_number }}" \
+            --notes "커밋 ${{ github.sha }}. 화면 캡처(screenshots.zip)와 테스트를 확인한 뒤 latest로 배포합니다." --target ${{ github.sha }}
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MyMy-apk
-          path: MyMy.apk
-
-      - name: Publish to 'latest' release (휴대폰에서 바로 받기용)
+      - name: Release to latest (검증 완료 후 수동 실행)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.release }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest MyMy.apk --title "MyMy (최신 빌드 #${{ github.run_number }})" \
-            --notes "커밋 ${{ github.sha }} 에서 자동 빌드된 APK" --target ${{ github.sha }}
+          gh release create latest MyMy.apk --title "MyMy (배포 빌드 #${{ github.run_number }})" \
+            --notes "커밋 ${{ github.sha }} — 테스트·화면 검증 완료" --target ${{ github.sha }}
 
       - name: YouTube extraction probe (데이터센터 IP라 봇 차단될 수 있음)
         continue-on-error: true
