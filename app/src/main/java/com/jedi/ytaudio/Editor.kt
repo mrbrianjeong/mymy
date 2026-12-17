@@ -222,9 +222,8 @@ fun EditorDialog(s: AppState, item: Downloads.Saved, onClose: () -> Unit) {
         t.start(Composition.Builder(EditedMediaItemSequence(parts)).build(), out.absolutePath)
     }
 
-    Dialog(onDismissRequest = { if (!exporting) onClose() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = EBg) {
-            Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp)) {
+    FullScreenDialog({ if (!exporting) onClose() }, "editorDialog") {
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text("구간 편집", fontWeight = FontWeight.Bold, fontSize = 18.sp)
@@ -322,8 +321,8 @@ fun EditorDialog(s: AppState, item: Downloads.Saved, onClose: () -> Unit) {
                     }
                 }
                 if (showLocation) LocationDialog(Storage.Kind.EDIT) { showLocation = false }
+                Spacer(Modifier.height(24.dp))
             }
-        }
     }
 }
 

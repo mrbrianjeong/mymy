@@ -67,10 +67,18 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         state = AppState(lifecycleScope, snackbar)
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
-                .launch(Manifest.permission.POST_NOTIFICATIONS)
+        val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            state.audioPermission = hasAudioPermission(this)
+            Downloads.rescan()
         }
+        state.audioPermission = hasAudioPermission(this)
+        state.requestAudioPermission = { permLauncher.launch(arrayOf(audioPermissionName())) }
+        val wanted = buildList {
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+            if (!state.audioPermission) add(audioPermissionName())
+        }
+        if (wanted.isNotEmpty()) permLauncher.launch(wanted.toTypedArray())
+        Downloads.rescan() // 앱이 직접 만든 파일은 권한 없이도 찾을 수 있다
         handleIntent(intent)
         setContent {
             MyMyTheme { AppScreen(state, snackbar) }
@@ -103,6 +111,12 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 }
+
+fun audioPermissionName() =
+    if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+
+fun hasAudioPermission(ctx: android.content.Context) =
+    ContextCompat.checkSelfPermission(ctx, audioPermissionName()) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
 @Composable
 fun MyMyTheme(content: @Composable () -> Unit) {
@@ -142,6 +156,10 @@ class AppState(private val scope: CoroutineScope, private val snackbar: Snackbar
     var addTarget by mutableStateOf<List<Track>?>(null)    // '재생목록에 추가' 대화상자(한 곡 또는 여러 곡)
     var editing by mutableStateOf<Downloads.Saved?>(null)     // 구간 편집 화면
     var showSettings by mutableStateOf(false)
+    var showEq by mutableStateOf(false)
+    /** 다른 설치본이 만든 음악 파일까지 읽을 권한 */
+    var audioPermission by mutableStateOf(true)
+    var requestAudioPermission: () -> Unit = {}
 
     private var pendingShare: String? = null
     private val listener = object : Player.Listener {
@@ -399,6 +417,7 @@ fun AppScreen(s: AppState, snackbar: SnackbarHostState) {
     AddToListDialog(s)
     s.editing?.let { item -> EditorDialog(s, item) { s.editing = null } }
     if (s.showSettings) SettingsDialog { s.showSettings = false }
+    if (s.showEq) EqDialog({ s.showEq = false }, s::toast)
 }
 
 @Composable
@@ -419,7 +438,10 @@ fun SearchBox(s: AppState) {
         FilledIconButton(onClick = { focus.clearFocus(); s.submit() }, modifier = Modifier.size(56.dp).testTag("searchButton"), shape = RoundedCornerShape(12.dp)) {
             Icon(Icons.Filled.Search, "검색")
         }
-        IconButton(onClick = { s.showSettings = true }) { Icon(Icons.Filled.Settings, "설정", tint = Sub) }
+        IconButton(onClick = { s.showEq = true }, modifier = Modifier.size(40.dp)) {
+            Icon(Icons.Filled.GraphicEq, "음향 효과", tint = if (AudioFx.state.enabled) Accent else Sub)
+        }
+        IconButton(onClick = { s.showSettings = true }, modifier = Modifier.size(40.dp)) { Icon(Icons.Filled.Settings, "설정", tint = Sub) }
     }
 }
 
@@ -452,7 +474,9 @@ fun TrackRow(t: Track, highlight: Boolean = false, onClick: () -> Unit, actions:
             .clickable(onClick = onClick).padding(8.dp, 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AsyncImage(model = t.thumb, contentDescription = null, contentScale = ContentScale.Crop,
+        if (t.isLocalOnly) Box(Modifier.size(72.dp, 40.dp).clip(RoundedCornerShape(6.dp)).background(Panel), contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.MusicNote, null, tint = Sub)
+        } else AsyncImage(model = t.thumb, contentDescription = null, contentScale = ContentScale.Crop,
             modifier = Modifier.size(72.dp, 40.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black))
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
@@ -656,8 +680,12 @@ fun SavedView(s: AppState) {
         "\n편집본: " + Storage.describe(Storage.get(Storage.Kind.EDIT))
     if (items.isEmpty() && active == 0) {
         Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("저장된 곡이 없습니다.\n곡 옆의 ⬇ 버튼을 누르면 휴대폰에 저장되고,\n데이터 없이 재생할 수 있습니다.", color = Sub, fontSize = 14.sp)
+            Spacer(Modifier.height(12.dp))
+            Chip(if (Downloads.scanning) "찾는 중…" else "휴대폰 폴더에서 찾기") { Downloads.rescan(announce = true) }
+            if (!s.audioPermission) PermissionBanner(s)
+            Spacer(Modifier.height(12.dp))
             TextButton(onClick = { s.showSettings = true }) { Text("$where\n(눌러서 변경)", color = Sub, fontSize = 12.sp) }
-            Text("저장된 곡이 없습니다.\n곡 옆의 ⬇ 버튼을 누르면 휴대폰에 저장되고,\n데이터 없이 재생할 수 있습니다.\n\n✂ 버튼으로 원하는 구간만 잘라 저장할 수 있습니다.", color = Sub, fontSize = 14.sp)
         }
         return
     }
@@ -669,7 +697,9 @@ fun SavedView(s: AppState) {
                 Chip("전체 재생") { s.setQueue(tracks, 0) }
                 Chip("셔플 재생") { s.setQueue(tracks.shuffled(), 0) }
                 Chip("재생목록에 추가") { s.askAdd(tracks) }
+                Chip(if (Downloads.scanning) "찾는 중…" else "폴더에서 다시 찾기") { Downloads.rescan(announce = true) }
             }
+            if (!s.audioPermission) PermissionBanner(s)
             Text(where + "  · 변경", color = Sub, fontSize = 12.sp,
                 modifier = Modifier.fillMaxWidth().clickable { s.showSettings = true }.padding(4.dp, 0.dp, 4.dp, 8.dp))
         }
@@ -691,6 +721,18 @@ fun SavedView(s: AppState) {
     }
 }
 
+/** 재설치 전 곡 등 다른 설치본이 만든 파일을 찾으려면 음악 파일 권한이 필요 */
+@Composable
+fun PermissionBanner(s: AppState) {
+    Row(Modifier.fillMaxWidth().padding(4.dp, 4.dp, 4.dp, 8.dp).clip(RoundedCornerShape(10.dp)).background(Panel).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Text("앱을 다시 설치하기 전에 저장한 곡도 찾으려면 '음악 및 오디오' 접근 권한이 필요합니다", color = Sub, fontSize = 12.sp,
+            modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(8.dp))
+        Chip("권한 허용") { s.requestAudioPermission() }
+    }
+}
+
 @Composable
 fun PlayerBar(s: AppState) {
     val t = s.current
@@ -699,7 +741,9 @@ fun PlayerBar(s: AppState) {
     Surface(color = Color(0xFF16181D), tonalElevation = 2.dp) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(14.dp, 10.dp, 14.dp, 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AsyncImage(model = t?.thumbHq, contentDescription = null, contentScale = ContentScale.Crop,
+                if (t?.isLocalOnly == true) Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(Panel), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Filled.MusicNote, null, tint = Sub)
+                } else AsyncImage(model = t?.thumbHq, contentDescription = null, contentScale = ContentScale.Crop,
                     modifier = Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(Panel))
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
@@ -848,13 +892,13 @@ fun AddToListDialog(s: AppState) {
 fun CenterDialog(onDismiss: () -> Unit, tag: String, content: @Composable () -> Unit) {
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
         Box(
             Modifier.fillMaxSize().clickable(
                 interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                 indication = null, onClick = onDismiss,
-            ).imePadding(),
+            ).safeDrawingPadding(),
             contentAlignment = Alignment.Center,
         ) {
             Surface(

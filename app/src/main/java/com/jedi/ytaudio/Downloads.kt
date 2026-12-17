@@ -2,7 +2,9 @@ package com.jedi.ytaudio
 
 import android.content.Context
 import android.net.Uri
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -57,6 +59,27 @@ object Downloads {
     }
 
     fun isSaved(id: String) = saved.containsKey(id)
+
+    /** 폴더 검색 중 */
+    var scanning by androidx.compose.runtime.mutableStateOf(false)
+
+    /** 휴대폰 저장 폴더를 훑어 목록에 없는 저장 파일을 되살린다(재설치·다른 경로로 저장된 곡) */
+    fun rescan(announce: Boolean = false) {
+        if (scanning || !::ctx.isInitialized) return
+        scanning = true
+        scope.launch {
+            val found = runCatching { Library.scan(ctx) }.getOrDefault(emptyList())
+            withContext(Dispatchers.Main) {
+                val before = saved.size
+                val merged = Library.merge(LinkedHashMap(saved), found)
+                saved.clear(); saved.putAll(merged); persist()
+                scanning = false
+                val added = saved.size - before
+                if (added > 0) events.tryEmit("휴대폰에서 저장된 곡 ${added}곡을 찾아 목록에 넣었습니다")
+                else if (announce) events.tryEmit("새로 찾은 곡이 없습니다")
+            }
+        }
+    }
 
     /** 저장 대기열에 넣는다. 이미 저장됐거나 진행 중인 곡은 건너뛰고, 새로 넣은 개수를 돌려준다 */
     fun enqueue(tracks: List<Track>): Int {
@@ -159,7 +182,7 @@ object Downloads {
 
     private fun fileName(t: Track, ext: String): String {
         val base = t.title.replace(Regex("""[\\/:*?"<>|\n\r]"""), "_").trim().take(80).ifEmpty { t.id }
-        return "$base.$ext"
+        return "$base [${t.id}].$ext" // [영상id] 꼬리표: 재설치 후에도 폴더를 훑어 곡을 되살릴 수 있게
     }
 
     /** 구간 편집 결과(m4a)를 저장 목록에 새 항목으로 추가한다. 원본은 그대로 둔다 */

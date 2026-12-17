@@ -11,6 +11,7 @@ class App : Application() {
         Store.init(this)
         Storage.init(this)
         Downloads.init(this)
+        AudioFx.init(this)
     }
 }
 

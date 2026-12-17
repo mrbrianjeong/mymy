@@ -34,8 +34,10 @@ data class Track(val id: String, val title: String, val channel: String, val dur
     /** 편집본은 id가 "영상id~타임스탬프" 형태 */
     val videoId get() = id.substringBefore('~')
     val isEdit get() = id.contains('~')
-    val thumb get() = "https://i.ytimg.com/vi/$videoId/mqdefault.jpg"
-    val thumbHq get() = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+    /** 휴대폰 폴더에서 찾았지만 어느 영상인지 모르는 파일(썸네일·스트리밍 없음) */
+    val isLocalOnly get() = id.startsWith("file~")
+    val thumb get() = if (isLocalOnly) "" else "https://i.ytimg.com/vi/$videoId/mqdefault.jpg"
+    val thumbHq get() = if (isLocalOnly) "" else "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
 
     fun toMediaItem(): MediaItem = MediaItem.Builder()
         .setMediaId(id)
@@ -44,7 +46,7 @@ data class Track(val id: String, val title: String, val channel: String, val dur
             MediaMetadata.Builder()
                 .setTitle(title)
                 .setArtist(channel)
-                .setArtworkUri(Uri.parse(thumbHq))
+                .setArtworkUri(if (isLocalOnly) null else Uri.parse(thumbHq))
                 .setExtras(Bundle().apply { putLong("duration", duration) })
                 .build()
         ).build()

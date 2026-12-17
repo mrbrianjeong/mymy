@@ -13,7 +13,10 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -44,11 +47,22 @@ class PlaybackService : MediaSessionService() {
             if (uri.host == Track.HOST) {
                 val id = uri.lastPathSegment ?: throw IllegalArgumentException("bad uri $uri")
                 val local = Downloads.localUri(id)
+                if (local == null && id.startsWith("file~")) throw java.io.FileNotFoundException("저장된 파일을 찾을 수 없습니다")
                 spec.withUri(local ?: Uri.parse(YouTube.audioSource(id.substringBefore('~')).url))
             } else spec
         }
 
-        val player = ExoPlayer.Builder(this)
+        // 음향 효과(이퀄라이저 등)를 출력 직전에 끼워 넣는다
+        val renderers = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(context: android.content.Context, enableFloatOutput: Boolean,
+                                        enableAudioTrackPlaybackParams: Boolean): AudioSink =
+                DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(EqAudioProcessor()))
+                    .build()
+        }
+        val player = ExoPlayer.Builder(this, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(resolving))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),
@@ -58,6 +72,14 @@ class PlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
+        AudioFx.audioSessionId = player.audioSessionId
+        openFxSession(player.audioSessionId)
+        player.addListener(object : Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                AudioFx.audioSessionId = audioSessionId
+                openFxSession(audioSessionId)
+            }
+        })
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 val id = player.currentMediaItem?.mediaId
@@ -105,6 +127,15 @@ class PlaybackService : MediaSessionService() {
                 )
             })
             .build()
+    }
+
+    /** 휴대폰 자체 음향 효과(삼성 SoundAlive·돌비 등)가 이 앱 소리에도 적용되도록 세션을 알린다 */
+    private fun openFxSession(id: Int) {
+        if (id == C.AUDIO_SESSION_ID_UNSET) return
+        sendBroadcast(Intent(android.media.audiofx.AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION)
+            .putExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, id)
+            .putExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+            .putExtra(android.media.audiofx.AudioEffect.EXTRA_CONTENT_TYPE, android.media.audiofx.AudioEffect.CONTENT_TYPE_MUSIC))
     }
 
     private fun persist() {

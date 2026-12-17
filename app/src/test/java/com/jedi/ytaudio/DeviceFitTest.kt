@@ -48,7 +48,7 @@ class DeviceFitTest {
     @Before
     fun setUp() {
         val ctx = compose.activity.applicationContext
-        Store.init(ctx); Storage.init(ctx)
+        Store.init(ctx); Storage.init(ctx); AudioFx.init(ctx)
         Downloads.saved.clear(); Downloads.progress.clear()
         File(out).mkdirs()
         compose.mainClock.autoAdvance = true
@@ -99,9 +99,11 @@ class DeviceFitTest {
     fun locationDialog_buttonsAboveNavBar() {
         val w = showDialog { LocationDialog(Storage.Kind.DOWNLOAD) {} }
         captureScreenRoboImage("$out/30_s24u_location.png")
-        assertInSafeArea("저장 버튼", compose.onNodeWithText("저장").fetchSemanticsNode(), w)
-        assertInSafeArea("취소 버튼", compose.onNodeWithText("취소").fetchSemanticsNode(), w)
+        val save = compose.onNodeWithTag("locationSave").fetchSemanticsNode()
+        assertInSafeArea("저장 버튼", save, w)
         assertInSafeArea("제목", compose.onNodeWithText("다운로드 저장 위치").fetchSemanticsNode(), w)
+        // 구조 검사: 저장 버튼은 화면 위쪽(제목 줄)에 있어야 아래 바와 겹칠 일이 없다
+        assertTrue("저장 버튼이 위쪽 20% 안에 있어야 함", save.boundsInWindow.bottom < w.height * 0.2f)
     }
 
     @Test
@@ -140,6 +142,15 @@ class DeviceFitTest {
         assertInSafeArea("닫기", compose.onNodeWithText("닫기").fetchSemanticsNode(), w)
     }
 
+    @Test
+    fun eqDialog_insideSafeArea() {
+        val w = showDialog { EqDialog({}, {}) }
+        compose.onNodeWithTag("systemFx").performScrollTo(); compose.waitForIdle()
+        captureScreenRoboImage("$out/36_s24u_eq_bottom.png")
+        assertInSafeArea("휴대폰 음향 효과", compose.onNodeWithTag("systemFx").fetchSemanticsNode(), w)
+        assertInSafeArea("켜기 스위치", compose.onNodeWithTag("eqSwitch").fetchSemanticsNode(), w)
+    }
+
     /** 메인 화면: 검색창은 상태 바 아래, 재생 버튼은 내비게이션 바 위 */
     @Test
     fun mainScreen_insideSafeArea() {
@@ -162,7 +173,7 @@ class DeviceFitTest {
     fun foldCover_location() {
         val w = showDialog { LocationDialog(Storage.Kind.EDIT) {} }
         captureScreenRoboImage("$out/34_fold_cover_location.png")
-        assertInSafeArea("저장 버튼", compose.onNodeWithText("저장").fetchSemanticsNode(), w)
+        assertInSafeArea("저장 버튼", compose.onNodeWithTag("locationSave").fetchSemanticsNode(), w)
     }
 
     @Test
@@ -170,6 +181,6 @@ class DeviceFitTest {
     fun foldOpen_settings_and_location() {
         val w = showDialog { LocationDialog(Storage.Kind.DOWNLOAD) {} }
         captureScreenRoboImage("$out/35_fold_open_location.png")
-        assertInSafeArea("저장 버튼", compose.onNodeWithText("저장").fetchSemanticsNode(), w)
+        assertInSafeArea("저장 버튼", compose.onNodeWithTag("locationSave").fetchSemanticsNode(), w)
     }
 }

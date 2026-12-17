@@ -35,14 +35,10 @@ private val SBg = Color(0xFF111317)
 @Composable
 fun SettingsDialog(onDismiss: () -> Unit) {
     var editing by remember { mutableStateOf<Storage.Kind?>(null) }
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = SBg) {
-            Column(Modifier.fillMaxSize().systemBarsPadding().verticalScroll(rememberScrollState()).padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("설정", fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.weight(1f))
-                    IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, "닫기") }
-                }
-                Spacer(Modifier.height(12.dp))
+    FullScreenDialog(onDismiss, "settingsDialog") {
+        DialogTopBar("설정", onDismiss)
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+                Spacer(Modifier.height(4.dp))
                 Text("저장 위치", color = SSub, fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
                 Storage.Kind.entries.forEach { k ->
@@ -55,8 +51,8 @@ fun SettingsDialog(onDismiss: () -> Unit) {
                         "· 직접 고른 폴더(SD카드 등)는 기기에 따라 다른 음악 앱에 늦게 나타날 수 있습니다.",
                     color = SSub, fontSize = 12.sp, lineHeight = 18.sp,
                 )
+                Spacer(Modifier.height(24.dp))
             }
-        }
     }
     editing?.let { k -> LocationDialog(k) { editing = null } }
 }
@@ -100,14 +96,21 @@ fun LocationDialog(kind: Storage.Kind, onDismiss: () -> Unit) {
     }
 
     val cancel = { tree?.let { Storage.releaseIfUnused(it) }; onDismiss() }
-    Dialog(onDismissRequest = cancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize(), color = SBg) {
-            Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("${kind.label} 저장 위치", fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.weight(1f))
-                    IconButton(onClick = cancel) { Icon(Icons.Filled.Close, "닫기") }
-                }
-                Spacer(Modifier.height(8.dp))
+    fun save() {
+        if (useTree) {
+            val t = tree ?: run { error = "폴더를 선택해 주세요"; return }
+            Storage.set(kind, t)
+        } else {
+            Storage.set(kind, Storage.Target.Preset(base, Storage.sanitizeSub(sub)))
+        }
+        Downloads.rescan()
+        onDismiss()
+    }
+    // 저장/취소는 위쪽 제목 줄에 둔다 → 화면 아래 내비게이션 바와 겹칠 일이 없다
+    FullScreenDialog(cancel, "locationDialog") {
+        DialogTopBar("${kind.label} 저장 위치", cancel) {
+            Button(onClick = { save() }, modifier = Modifier.testTag("locationSave")) { Text("저장") }
+        }
                 Box(Modifier.weight(1f)) {
                         Column(Modifier.verticalScroll(rememberScrollState())) {
                             // ① 표준 폴더
@@ -161,20 +164,5 @@ fun LocationDialog(kind: Storage.Kind, onDismiss: () -> Unit) {
                             error?.let { Text(it, color = SAccent, fontSize = 12.sp) }
                         }
                 }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = cancel) { Text("취소") }
-                    Spacer(Modifier.width(8.dp))
-                Button(onClick = {
-                    if (useTree) {
-                        val t = tree ?: run { error = "폴더를 선택해 주세요"; return@Button }
-                        Storage.set(kind, t)
-                    } else {
-                        Storage.set(kind, Storage.Target.Preset(base, Storage.sanitizeSub(sub)))
-                    }
-                    onDismiss()
-                }) { Text("저장") }
-                }
-            }
-        }
     }
 }
