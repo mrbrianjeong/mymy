@@ -53,6 +53,7 @@ android {
                 it.systemProperty("robolectric.dependency.dir", robolectricDir.get().asFile.absolutePath)
                 it.systemProperty("roborazzi.test.record", "true")
                 it.maxHeapSize = "3g"
+                it.timeout.set(java.time.Duration.ofMinutes(15)) // 멈춘 테스트가 CI를 붙잡지 않게
                 it.testLogging {
                     events("passed", "failed", "skipped")
                     exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

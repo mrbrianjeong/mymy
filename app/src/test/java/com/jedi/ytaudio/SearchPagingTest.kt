@@ -62,7 +62,7 @@ class SearchPagingTest {
     fun setUp() {
         Store.init(ctx); Storage.init(ctx)
         Downloads.saved.clear(); Downloads.progress.clear()
-        compose.mainClock.autoAdvance = false
+        compose.mainClock.autoAdvance = true   // 스크롤 동작이 실행되도록(재생 위치 루프는 플레이어 없으면 안 돎)
         File("build/screenshots").mkdirs()
         compose.setContent {
             val scope = rememberCoroutineScope()
@@ -78,10 +78,11 @@ class SearchPagingTest {
         settle()
     }
 
-    private fun settle() = repeat(8) { compose.mainClock.advanceTimeBy(100); shadowOf(Looper.getMainLooper()).idle() }
+    private fun settle() { shadowOf(Looper.getMainLooper()).idle(); compose.waitForIdle() }
     private fun search(q: String) { st.query = q; compose.runOnIdle { st.submit() }; settle() }
+    /** 목록 맨 끝(바닥 표시줄)까지 스크롤. 인덱스: 머리 1 + 곡 n + 바닥 1 */
     private fun scrollToEnd() {
-        compose.onNodeWithTag("resultsList").performScrollToNode(hasTestTag("resultsFooter")); settle()
+        compose.onNodeWithTag("resultsList").performScrollToIndex(st.results.size + 1); settle()
     }
 
     @Test

@@ -366,8 +366,10 @@ fun fmt(ms: Long): String {
 
 @Composable
 fun AppScreen(s: AppState, snackbar: SnackbarHostState) {
-    LaunchedEffect(Unit) {
-        while (true) { s.controller?.let { if (it.isPlaying) s.position = it.currentPosition }; delay(500) }
+    // 재생 위치 갱신: 플레이어가 연결돼 있을 때만 돈다
+    LaunchedEffect(s.controller) {
+        val c = s.controller ?: return@LaunchedEffect
+        while (true) { if (c.isPlaying) s.position = c.currentPosition; delay(500) }
     }
     LaunchedEffect(Unit) { Downloads.events.collect { s.toast(it) } }
     BackHandler(enabled = s.openList != null) { s.openList = null }
