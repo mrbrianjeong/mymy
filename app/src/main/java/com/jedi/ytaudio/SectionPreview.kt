@@ -1,5 +1,6 @@
 package com.jedi.ytaudio
 
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.PlayerMessage
@@ -36,7 +37,10 @@ class SectionPreview(private val player: ExoPlayer) {
         active = true
         if (!cut) {
             player.seekTo(startMs)
-            schedule(endMs) { player.pause(); finish() }
+            // 구간 끝이 곡 끝이면 예약하지 않는다(곡 끝 직전에 멈춰 버리는 문제). 곡이 끝나면 endListener가 종료 처리
+            val dur = player.duration
+            val toSongEnd = dur != C.TIME_UNSET && endMs >= dur - END_MARGIN_MS
+            if (!toSongEnd) schedule(endMs) { player.pause(); finish() }
         } else {
             val from = (startMs - leadInMs).coerceAtLeast(0)
             if (startMs <= 0) player.seekTo(endMs) else {
@@ -66,6 +70,8 @@ class SectionPreview(private val player: ExoPlayer) {
         messages.clear()
         active = false
     }
+
+    companion object { const val END_MARGIN_MS = 150L }
 
     fun release() {
         cancel()
