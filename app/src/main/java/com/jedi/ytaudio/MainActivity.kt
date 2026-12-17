@@ -109,6 +109,8 @@ fun MyMyTheme(content: @Composable () -> Unit) {
             primary = Accent, onPrimary = Color.White, background = Bg, surface = Bg,
             surfaceVariant = Panel, onSurface = Color(0xFFE8EAED), onSurfaceVariant = Sub,
             surfaceContainer = Panel, surfaceContainerHigh = Panel,
+            // 선택된 칩 등(기본 보라색 대신 앱 색상)
+            secondaryContainer = Color(0xFF3A2328), onSecondaryContainer = Color(0xFFFFB4AB),
         ),
         content = content,
     )
@@ -330,14 +332,12 @@ fun AppScreen(s: AppState, snackbar: SnackbarHostState) {
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             SearchBox(s)
-            ScrollableTabRow(selectedTabIndex = s.tab, containerColor = Bg, contentColor = Accent, edgePadding = 8.dp) {
-                listOf(
-                    "검색 결과",
-                    "대기열" + if (s.queue.isNotEmpty()) " (${s.queue.size})" else "",
-                    "플레이리스트",
-                    "저장됨" + if (Downloads.saved.isNotEmpty()) " (${Downloads.saved.size})" else "",
-                )
-                    .forEachIndexed { i, t -> Tab(selected = s.tab == i, onClick = { s.tab = i }, text = { Text(t, fontWeight = FontWeight.SemiBold) }) }
+            // 짧은 이름의 고정 탭: 작은 화면·큰 글씨에서도 네 개가 모두 보이게(곡 수는 각 화면 위에 표시)
+            TabRow(selectedTabIndex = s.tab, containerColor = Bg, contentColor = Accent) {
+                TAB_TITLES.forEachIndexed { i, t ->
+                    Tab(selected = s.tab == i, onClick = { s.tab = i }, modifier = Modifier.testTag("tab$i"),
+                        text = { Text(t, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) })
+                }
             }
             when (s.tab) {
                 0 -> ResultsView(s)
@@ -372,6 +372,19 @@ fun SearchBox(s: AppState) {
             Icon(Icons.Filled.Search, "검색")
         }
         IconButton(onClick = { s.showSettings = true }) { Icon(Icons.Filled.Settings, "설정", tint = Sub) }
+    }
+}
+
+val TAB_TITLES = listOf("검색", "대기열", "재생목록", "저장됨")
+
+/** 화면 위 정보 줄 + 버튼들(폭이 모자라면 다음 줄로 넘어감) */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun HeaderBar(info: String, chips: @Composable FlowRowScope.() -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(4.dp, 0.dp, 4.dp, 8.dp)) {
+        Text(info, color = Sub, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 6.dp))
+        FlowRow(Modifier.fillMaxWidth().testTag("headerChips"),
+            horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { chips() }
     }
 }
 
@@ -416,13 +429,11 @@ fun ResultsView(s: AppState) {
         }
         else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
             item {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(4.dp, 0.dp, 4.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text("${s.results.size}곡", color = Sub, fontSize = 13.sp)
-                    Chip("▶ 전체 재생") { s.setQueue(s.results, 0) }
-                    Chip("＋ 모두 추가") { s.enqueue(s.results) }
-                    Chip("플레이리스트로") { s.askSave(s.results, s.resultsTitle) }
-                    Chip("⬇ 모두 저장") { s.download(s.results) }
+                HeaderBar("${s.resultsTitle.ifEmpty { "검색 결과" }} · ${s.results.size}곡") {
+                    Chip("전체 재생") { s.setQueue(s.results, 0) }
+                    Chip("대기열에 추가") { s.enqueue(s.results) }
+                    Chip("재생목록으로") { s.askSave(s.results, s.resultsTitle) }
+                    Chip("모두 저장") { s.download(s.results) }
                 }
             }
             itemsIndexed(s.results, key = { i, t -> "$i-${t.id}" }) { _, t ->
@@ -446,11 +457,9 @@ fun QueueView(s: AppState) {
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
         item {
-            Row(Modifier.fillMaxWidth().padding(4.dp, 0.dp, 4.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text("${s.queue.size}곡 · ${fmt(s.queue.sumOf { it.duration } * 1000)}", color = Sub, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                Chip("플레이리스트로") { s.askSave(s.queue, "내 대기열") }
-                Chip("⬇ 저장") { s.download(s.queue) }
+            HeaderBar("대기열 · ${s.queue.size}곡 · ${fmt(s.queue.sumOf { it.duration } * 1000)}") {
+                Chip("재생목록으로") { s.askSave(s.queue, "내 대기열") }
+                Chip("모두 저장") { s.download(s.queue) }
                 Chip("비우기") { s.clearQueue() }
             }
         }
@@ -480,9 +489,9 @@ fun ListsView(s: AppState) {
                     IconButton(onClick = { s.setQueue(ts, 0) }) { Icon(Icons.Filled.PlayArrow, "재생", tint = Accent) }
                 }
             }
-            Chip("＋ 새 플레이리스트") { creating = true }
+            Chip("새 재생목록") { creating = true }
         }
-        if (creating) NameDialog("새 플레이리스트", "", onDismiss = { creating = false }) { n ->
+        if (creating) NameDialog("새 재생목록", "", onDismiss = { creating = false }) { n ->
             creating = false
             if (n !in s.lists) s.addTracks(n, emptyList())
         }
@@ -491,13 +500,14 @@ fun ListsView(s: AppState) {
     val tracks = s.lists[name].orEmpty()
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
         item {
-            Row(Modifier.fillMaxWidth().padding(4.dp, 0.dp, 4.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { s.openList = null }) { Icon(Icons.Filled.ArrowBack, "뒤로") }
                 Text(name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Chip("▶") { s.setQueue(tracks, 0) }
-                Chip("셔플") { s.setQueue(tracks.shuffled(), 0) }
-                Chip("⬇") { s.download(tracks) }
+            }
+            HeaderBar("${tracks.size}곡 · ${fmt(tracks.sumOf { it.duration } * 1000)}") {
+                Chip("재생") { s.setQueue(tracks, 0) }
+                Chip("셔플 재생") { s.setQueue(tracks.shuffled(), 0) }
+                Chip("모두 저장") { s.download(tracks) }
                 if (name != Store.FAVORITES) Chip("삭제") { s.deleteList(name) }
             }
         }
@@ -533,7 +543,7 @@ fun MoreMenu(t: Track, s: AppState) {
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             DropdownMenuItem(text = { Text("다음에 재생") }, leadingIcon = { Icon(Icons.Filled.QueuePlayNext, null) },
                 onClick = { open = false; s.playNext(t) })
-            DropdownMenuItem(text = { Text("플레이리스트에 추가") }, leadingIcon = { Icon(Icons.Filled.PlaylistAdd, null) },
+            DropdownMenuItem(text = { Text("재생목록에 추가") }, leadingIcon = { Icon(Icons.Filled.PlaylistAdd, null) },
                 onClick = { open = false; s.addTarget = t })
         }
     }
@@ -555,13 +565,10 @@ fun SavedView(s: AppState) {
     val tracks = items.map { it.track }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(8.dp)) {
         item {
-            Row(Modifier.fillMaxWidth().padding(4.dp, 0.dp, 4.dp, 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                val mb = items.sumOf { it.size } / 1024.0 / 1024.0
-                Text("${items.size}곡 · %.1fMB".format(mb) + if (active > 0) " · ${active}곡 저장 중" else "",
-                    color = Sub, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                Chip("▶ 전체") { s.setQueue(tracks, 0) }
-                Chip("셔플") { s.setQueue(tracks.shuffled(), 0) }
+            val mb = items.sumOf { it.size } / 1024.0 / 1024.0
+            HeaderBar("저장됨 · ${items.size}곡 · %.1fMB".format(mb) + if (active > 0) " · ${active}곡 저장 중" else "") {
+                Chip("전체 재생") { s.setQueue(tracks, 0) }
+                Chip("셔플 재생") { s.setQueue(tracks.shuffled(), 0) }
             }
             Text(where + "  · 변경", color = Sub, fontSize = 12.sp,
                 modifier = Modifier.fillMaxWidth().clickable { s.showSettings = true }.padding(4.dp, 0.dp, 4.dp, 8.dp))
@@ -660,7 +667,7 @@ fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onOk: (Str
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { OutlinedTextField(text, { text = it }, singleLine = true, placeholder = { Text("플레이리스트 이름") }) },
+        text = { OutlinedTextField(text, { text = it }, singleLine = true, placeholder = { Text("재생목록 이름") }) },
         confirmButton = { TextButton(onClick = { if (text.isNotBlank()) onOk(text.trim()) }) { Text("확인") } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("취소") } },
     )
@@ -669,7 +676,7 @@ fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onOk: (Str
 @Composable
 fun SaveDialog(s: AppState) {
     val tracks = s.saveTarget ?: return
-    NameDialog("플레이리스트로 저장 (${tracks.size}곡)", s.saveDefault, onDismiss = { s.saveTarget = null }) { n ->
+    NameDialog("재생목록으로 저장 (${tracks.size}곡)", s.saveDefault, onDismiss = { s.saveTarget = null }) { n ->
         s.saveTarget = null
         s.addTracks(n, tracks)
     }
@@ -681,7 +688,7 @@ fun AddToListDialog(s: AppState) {
     var newName by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = { s.addTarget = null },
-        title = { Text("플레이리스트에 추가") },
+        title = { Text("재생목록에 추가") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 s.lists.keys.forEach { n ->
@@ -689,7 +696,7 @@ fun AddToListDialog(s: AppState) {
                         Text(n, modifier = Modifier.fillMaxWidth())
                     }
                 }
-                OutlinedTextField(newName, { newName = it }, singleLine = true, placeholder = { Text("새 플레이리스트 이름") })
+                OutlinedTextField(newName, { newName = it }, singleLine = true, placeholder = { Text("새 재생목록 이름") })
             }
         },
         confirmButton = {

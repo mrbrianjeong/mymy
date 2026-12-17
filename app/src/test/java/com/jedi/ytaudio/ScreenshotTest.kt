@@ -6,7 +6,13 @@ import android.net.Uri
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithText
+import org.junit.Assert.assertFalse
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
@@ -140,9 +146,61 @@ class ScreenshotTest {
     }
 
     @Test fun locationDialog() {
+        compose.mainClock.autoAdvance = true   // 라디오 버튼 애니메이션이 끝나도록(무한 루프 없는 화면)
         compose.setContent { MyMyTheme { LocationDialog(Storage.Kind.EDIT) {} } }
-        settle()
+        compose.waitForIdle()
         screen("09_location_dialog")
+    }
+
+    @Test fun playlistDetail() {
+        show { tab = 2; lists = linkedMapOf(Store.FAVORITES to sample.take(2), "드라이브" to sample); openList = "드라이브" }
+        shot("11_playlist_detail")
+    }
+
+    // ───── 넘침 검사: 가장 나쁜 조건(작은 폰 360dp + 글씨 130%) ─────
+    private fun assertTextNotCut(text: String) {
+        val node = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
+        val results = mutableListOf<TextLayoutResult>()
+        node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
+        assertFalse("'$text' 글자가 잘림", results.first().hasVisualOverflow)
+        val root = compose.onRoot().getBoundsInRoot()
+        val b = node.boundsInRoot
+        assertTrue("'$text'가 화면 밖으로 나감", b.right <= root.right.value * node.layoutInfo.density.density + 1)
+    }
+
+    private fun assertNothingCut(chips: List<String>) {
+        TAB_TITLES.forEach { assertTextNotCut(it) }
+        chips.forEach { assertTextNotCut(it) }
+        val root = compose.onRoot().getBoundsInRoot()
+        compose.onAllNodesWithTag("headerChips").fetchSemanticsNodes().forEach {
+            val w = it.layoutInfo.density.density
+            assertTrue("버튼 줄이 화면 밖으로 나감", it.boundsInRoot.right <= root.right.value * w + 1)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xhdpi", fontScale = 1.3f)
+    fun smallPhoneLargeFont_results_nothingCut() {
+        show { results = sample; resultsTitle = "밤편지 커버"; query = "밤편지 커버"; message = null }
+        assertNothingCut(listOf("전체 재생", "대기열에 추가", "재생목록으로", "모두 저장"))
+        shot("12_results_360dp_font130")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xhdpi", fontScale = 1.3f)
+    fun smallPhoneLargeFont_queue_nothingCut() {
+        show { queue = sample; index = 1; tab = 1; isPlaying = true; duration = 297_000; position = 83_000 }
+        assertNothingCut(listOf("재생목록으로", "모두 저장", "비우기"))
+        shot("13_queue_360dp_font130")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xhdpi", fontScale = 1.3f)
+    fun smallPhoneLargeFont_saved_nothingCut() {
+        sample.take(3).forEachIndexed { i, t -> Downloads.saved[t.id] = Downloads.Saved(t, "file:///x/$i.m4a", 4_200_000L, 1000L + i) }
+        show { tab = 3 }
+        assertNothingCut(listOf("전체 재생", "셔플 재생"))
+        shot("14_saved_360dp_font130")
     }
 
     @Test fun editor() {
