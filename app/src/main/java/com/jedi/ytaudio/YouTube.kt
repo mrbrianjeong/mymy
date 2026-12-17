@@ -126,7 +126,7 @@ object YouTube {
         )
     }
 
-    private fun nextLoader(handler: org.schabi.newpipe.extractor.search.SearchQueryHandler,
+    private fun nextLoader(handler: org.schabi.newpipe.extractor.linkhandler.SearchQueryHandler,
                            page: org.schabi.newpipe.extractor.Page?): (() -> ResultPage)? {
         if (page == null) return null
         return {
