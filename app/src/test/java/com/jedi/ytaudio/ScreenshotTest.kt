@@ -153,7 +153,7 @@ class ScreenshotTest {
     fun locationDialog_smallPhoneLargeFont() {
         dialogProbe("15_location_360dp_font130") { LocationDialog(Storage.Kind.DOWNLOAD) {} }
         Storage.BASES.forEach { compose.onNodeWithText(it, useUnmergedTree = true).assertExists() } // 6개 폴더 모두 표시
-        Storage.BASES.forEach { assertTextNotCut(it) }
+        Storage.BASES.forEach { assertTextNotCut(it, checkScreenEdge = false) } // 대화상자는 별도 창
     }
 
     // 대화상자 캡처(애니메이션이 끝날 때까지 시계 자동 진행)
@@ -169,7 +169,7 @@ class ScreenshotTest {
     }
 
     // ───── 넘침 검사: 가장 나쁜 조건(작은 폰 360dp + 글씨 130%) ─────
-    private fun assertTextNotCut(text: String) {
+    private fun assertTextNotCut(text: String, checkScreenEdge: Boolean = true) {
         val node = compose.onNodeWithText(text, useUnmergedTree = true).fetchSemanticsNode()
         val results = mutableListOf<TextLayoutResult>()
         node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
@@ -177,6 +177,7 @@ class ScreenshotTest {
         val textW = r.multiParagraph.maxIntrinsicWidth
         val cut = r.lineCount != 1 || r.isLineEllipsized(0) || r.didOverflowHeight || textW > r.size.width + 1f
         assertFalse("'$text' 글자가 잘림 (줄 ${r.lineCount}, 글자폭 $textW, 보이는 폭 ${r.size.width}, 세로넘침 ${r.didOverflowHeight})", cut)
+        if (!checkScreenEdge) return
         val root = compose.onRoot().getBoundsInRoot()
         val b = node.boundsInRoot
         assertTrue("'$text'가 화면 밖으로 나감", b.right <= root.right.value * node.layoutInfo.density.density + 1)
