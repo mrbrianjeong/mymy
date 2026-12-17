@@ -98,73 +98,81 @@ fun LocationDialog(kind: Storage.Kind, onDismiss: () -> Unit) {
     }
 
     val cancel = { tree?.let { Storage.releaseIfUnused(it) }; onDismiss() }
-    AlertDialog(
-        onDismissRequest = cancel,
-        title = { Text("${kind.label} 저장 위치") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                // ① 표준 폴더
-                Row(Modifier.fillMaxWidth().clickable { useTree = false }, verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = !useTree, onClick = { useTree = false })
-                    Text("표준 폴더", fontWeight = FontWeight.SemiBold)
+    Dialog(onDismissRequest = cancel, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize(), color = SBg) {
+            Column(Modifier.fillMaxSize().systemBarsPadding().padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${kind.label} 저장 위치", fontWeight = FontWeight.Bold, fontSize = 20.sp, modifier = Modifier.weight(1f))
+                    IconButton(onClick = cancel) { Icon(Icons.Filled.Close, "닫기") }
                 }
-                if (!useTree) {
-                    if (legacy) {
-                        Text("이 기기(안드로이드 9 이하)에서는 앱 전용 폴더 안의 하위 폴더에 저장됩니다. 다른 곳에 저장하려면 '폴더 직접 선택'을 쓰세요.",
-                            color = SSub, fontSize = 12.sp)
-                    } else {
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Storage.BASES.forEach { b ->
-                                FilterChip(selected = base == b, onClick = { base = b }, label = { Text(b) })
+                Spacer(Modifier.height(8.dp))
+                Box(Modifier.weight(1f)) {
+                        Column(Modifier.verticalScroll(rememberScrollState())) {
+                            // ① 표준 폴더
+                            Row(Modifier.fillMaxWidth().clickable { useTree = false }, verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = !useTree, onClick = { useTree = false })
+                                Text("표준 폴더", fontWeight = FontWeight.SemiBold)
                             }
-                        }
-                    }
-                    OutlinedTextField(
-                        value = sub, onValueChange = { sub = it }, singleLine = true,
-                        label = { Text("하위 폴더 (비우면 바로 아래)") },
-                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                    )
-                    Text("저장 경로: " + Storage.describe(Storage.Target.Preset(base, Storage.sanitizeSub(sub))),
-                        color = SSub, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
-                }
+                            if (!useTree) {
+                                if (legacy) {
+                                    Text("이 기기(안드로이드 9 이하)에서는 앱 전용 폴더 안의 하위 폴더에 저장됩니다. 다른 곳에 저장하려면 '폴더 직접 선택'을 쓰세요.",
+                                        color = SSub, fontSize = 12.sp)
+                                } else {
+                                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Storage.BASES.forEach { b ->
+                                            FilterChip(selected = base == b, onClick = { base = b }, label = { Text(b) })
+                                        }
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = sub, onValueChange = { sub = it }, singleLine = true,
+                                    label = { Text("하위 폴더 (비우면 바로 아래)") },
+                                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                                )
+                                Text("저장 경로: " + Storage.describe(Storage.Target.Preset(base, Storage.sanitizeSub(sub))),
+                                    color = SSub, fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+                            }
 
-                Spacer(Modifier.height(10.dp))
-                // ② 직접 선택
-                Row(Modifier.fillMaxWidth().clickable { useTree = true }, verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(selected = useTree, onClick = { useTree = true })
-                    Text("폴더 직접 선택 (SD카드 포함)", fontWeight = FontWeight.SemiBold)
-                }
-                if (useTree) {
-                    Text(tree?.let { Storage.describe(it) } ?: "아직 선택하지 않았습니다", color = SSub, fontSize = 13.sp)
-                    OutlinedButton(onClick = { picker.launch(null) }, modifier = Modifier.padding(top = 6.dp)) {
-                        Icon(Icons.Filled.Folder, null); Spacer(Modifier.width(6.dp)); Text("폴더 선택…")
-                    }
-                    Text("저장공간 최상위, Download 최상위, Android/data 폴더는 안드로이드 정책상 고를 수 없습니다(그 안의 하위 폴더는 가능).",
-                        color = SSub, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
-                }
+                            Spacer(Modifier.height(10.dp))
+                            // ② 직접 선택
+                            Row(Modifier.fillMaxWidth().clickable { useTree = true }, verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = useTree, onClick = { useTree = true })
+                                Text("폴더 직접 선택 (SD카드 포함)", fontWeight = FontWeight.SemiBold)
+                            }
+                            if (useTree) {
+                                Text(tree?.let { Storage.describe(it) } ?: "아직 선택하지 않았습니다", color = SSub, fontSize = 13.sp)
+                                OutlinedButton(onClick = { picker.launch(null) }, modifier = Modifier.padding(top = 6.dp)) {
+                                    Icon(Icons.Filled.Folder, null); Spacer(Modifier.width(6.dp)); Text("폴더 선택…")
+                                }
+                                Text("저장공간 최상위, Download 최상위, Android/data 폴더는 안드로이드 정책상 고를 수 없습니다(그 안의 하위 폴더는 가능).",
+                                    color = SSub, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+                            }
 
-                if (kind == Storage.Kind.EDIT) {
-                    TextButton(onClick = {
-                        when (val d = Storage.get(Storage.Kind.DOWNLOAD)) {
-                            is Storage.Target.Preset -> { useTree = false; base = d.base; sub = d.sub }
-                            is Storage.Target.Tree -> { useTree = true; tree = d }
+                            if (kind == Storage.Kind.EDIT) {
+                                TextButton(onClick = {
+                                    when (val d = Storage.get(Storage.Kind.DOWNLOAD)) {
+                                        is Storage.Target.Preset -> { useTree = false; base = d.base; sub = d.sub }
+                                        is Storage.Target.Tree -> { useTree = true; tree = d }
+                                    }
+                                }) { Text("다운로드 위치와 같게") }
+                            }
+                            error?.let { Text(it, color = SAccent, fontSize = 12.sp) }
                         }
-                    }) { Text("다운로드 위치와 같게") }
                 }
-                error?.let { Text(it, color = SAccent, fontSize = 12.sp) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = cancel) { Text("취소") }
+                    Spacer(Modifier.width(8.dp))
+                Button(onClick = {
+                    if (useTree) {
+                        val t = tree ?: run { error = "폴더를 선택해 주세요"; return@Button }
+                        Storage.set(kind, t)
+                    } else {
+                        Storage.set(kind, Storage.Target.Preset(base, Storage.sanitizeSub(sub)))
+                    }
+                    onDismiss()
+                }) { Text("저장") }
+                }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                if (useTree) {
-                    val t = tree ?: run { error = "폴더를 선택해 주세요"; return@TextButton }
-                    Storage.set(kind, t)
-                } else {
-                    Storage.set(kind, Storage.Target.Preset(base, Storage.sanitizeSub(sub)))
-                }
-                onDismiss()
-            }) { Text("저장") }
-        },
-        dismissButton = { TextButton(onClick = cancel) { Text("취소") } },
-    )
+        }
+    }
 }

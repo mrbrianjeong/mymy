@@ -361,7 +361,7 @@ fun SearchBox(s: AppState) {
             value = s.query, onValueChange = { s.query = it },
             modifier = Modifier.weight(1f).height(56.dp).testTag("searchField"), singleLine = true,
             textStyle = LocalTextStyle.current.copy(fontSize = 15.sp),
-            placeholder = { Text("노래 검색 · 유튜브 URL", color = Sub, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            placeholder = { Text("노래 검색 · URL", color = Sub, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             shape = RoundedCornerShape(12.dp),
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); s.submit() }),
@@ -375,7 +375,7 @@ fun SearchBox(s: AppState) {
     }
 }
 
-val TAB_TITLES = listOf("검색", "대기열", "재생목록", "저장됨")
+val TAB_TITLES = listOf("검색", "대기열", "목록", "저장됨")
 
 /** 화면 위 정보 줄 + 버튼들(폭이 모자라면 다음 줄로 넘어감) */
 @OptIn(ExperimentalLayoutApi::class)
@@ -407,7 +407,7 @@ fun TrackRow(t: Track, highlight: Boolean = false, onClick: () -> Unit, actions:
             modifier = Modifier.size(72.dp, 40.dp).clip(RoundedCornerShape(6.dp)).background(Color.Black))
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text((if (highlight) "♪ " else "") + t.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+            Text((if (highlight) "♪ " else "") + t.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 14.sp, lineHeight = 18.sp)
             Text(t.channel + if (t.duration > 0) " · " + fmt(t.duration * 1000) else "", maxLines = 1,
                 overflow = TextOverflow.Ellipsis, fontSize = 12.sp, color = Sub)
         }

@@ -146,12 +146,11 @@ class ScreenshotTest {
         screen("08_settings")
     }
 
-    @Test fun locationDialog() {
-        compose.mainClock.autoAdvance = true   // 라디오 버튼 애니메이션이 끝나도록(무한 루프 없는 화면)
-        compose.setContent { MyMyTheme { LocationDialog(Storage.Kind.EDIT) {} } }
-        compose.waitForIdle()
-        screen("09_location_dialog")
-    }
+    @Test fun locationDialog() = dialogProbe("09_location_dialog") { LocationDialog(Storage.Kind.EDIT) {} }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xhdpi", fontScale = 1.3f)
+    fun locationDialog_smallPhoneLargeFont() = dialogProbe("15_location_360dp_font130") { LocationDialog(Storage.Kind.DOWNLOAD) {} }
 
     // ── 위치 대화상자가 idle 되지 않는 원인 좁히기 ──
     private fun dialogProbe(name: String, body: @androidx.compose.runtime.Composable () -> Unit) {
@@ -160,25 +159,10 @@ class ScreenshotTest {
         compose.waitForIdle()
         screen(name)
     }
-    @Test fun probe1_alertOnly() = dialogProbe("p1") {
-        androidx.compose.material3.AlertDialog(onDismissRequest = {}, confirmButton = {}, text = { androidx.compose.material3.Text("x") })
-    }
-    @Test fun probe2_radio() = dialogProbe("p2") {
-        androidx.compose.material3.AlertDialog(onDismissRequest = {}, confirmButton = {}, text = { androidx.compose.material3.RadioButton(true, {}) })
-    }
-    @Test fun probe3_textField() = dialogProbe("p3") {
-        androidx.compose.material3.AlertDialog(onDismissRequest = {}, confirmButton = {}, text = {
-            androidx.compose.material3.OutlinedTextField("MyMy", {}, label = { androidx.compose.material3.Text("하위 폴더") }) })
-    }
-    @Test fun probe4_launcher() = dialogProbe("p4") {
-        androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) {}
-        androidx.compose.material3.AlertDialog(onDismissRequest = {}, confirmButton = {}, text = { androidx.compose.material3.Text("x") })
-    }
-    @Test fun probe5_chipsScroll() = dialogProbe("p5") {
-        androidx.compose.material3.AlertDialog(onDismissRequest = {}, confirmButton = {}, text = {
-            androidx.compose.foundation.layout.Row(androidx.compose.ui.Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
-                Storage.BASES.forEach { b -> androidx.compose.material3.FilterChip(b == "Music", {}, label = { androidx.compose.material3.Text(b) }) }
-            } })
+    @Test fun dialogWithTextField_isIdle() = dialogProbe("p_dialog_textfield") {
+        androidx.compose.ui.window.Dialog(onDismissRequest = {}) {
+            androidx.compose.material3.OutlinedTextField("MyMy", {}, label = { androidx.compose.material3.Text("하위 폴더") })
+        }
     }
 
     @Test fun playlistDetail() {
@@ -192,8 +176,9 @@ class ScreenshotTest {
         val results = mutableListOf<TextLayoutResult>()
         node.config.getOrNull(SemanticsActions.GetTextLayoutResult)?.action?.invoke(results)
         val r = results.first()
-        assertFalse("'$text' 글자가 잘림 (가로 ${r.didOverflowWidth}, 세로 ${r.didOverflowHeight}, " +
-            "글자 ${r.size}, 제한 ${r.layoutInput.constraints})", r.hasVisualOverflow)
+        val textW = r.multiParagraph.maxIntrinsicWidth
+        val cut = r.lineCount != 1 || r.isLineEllipsized(0) || r.didOverflowHeight || textW > r.size.width + 1f
+        assertFalse("'$text' 글자가 잘림 (줄 ${r.lineCount}, 글자폭 $textW, 보이는 폭 ${r.size.width}, 세로넘침 ${r.didOverflowHeight})", cut)
         val root = compose.onRoot().getBoundsInRoot()
         val b = node.boundsInRoot
         assertTrue("'$text'가 화면 밖으로 나감", b.right <= root.right.value * node.layoutInfo.density.density + 1)
