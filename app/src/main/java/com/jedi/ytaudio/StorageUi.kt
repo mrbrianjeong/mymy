@@ -21,6 +21,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -78,6 +79,7 @@ fun LocationRow(kind: Storage.Kind, onChange: () -> Unit) {
 }
 
 /** 저장 위치 선택 대화상자 */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LocationDialog(kind: Storage.Kind, onDismiss: () -> Unit) {
     val current = Storage.get(kind)
@@ -118,7 +120,7 @@ fun LocationDialog(kind: Storage.Kind, onDismiss: () -> Unit) {
                                     Text("이 기기(안드로이드 9 이하)에서는 앱 전용 폴더 안의 하위 폴더에 저장됩니다. 다른 곳에 저장하려면 '폴더 직접 선택'을 쓰세요.",
                                         color = SSub, fontSize = 12.sp)
                                 } else {
-                                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    FlowRow(Modifier.fillMaxWidth().testTag("baseChips"), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Storage.BASES.forEach { b ->
                                             FilterChip(selected = base == b, onClick = { base = b }, label = { Text(b) })
                                         }

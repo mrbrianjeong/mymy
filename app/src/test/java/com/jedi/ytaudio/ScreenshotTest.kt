@@ -150,7 +150,11 @@ class ScreenshotTest {
 
     @Test
     @Config(qualifiers = "w360dp-h740dp-xhdpi", fontScale = 1.3f)
-    fun locationDialog_smallPhoneLargeFont() = dialogProbe("15_location_360dp_font130") { LocationDialog(Storage.Kind.DOWNLOAD) {} }
+    fun locationDialog_smallPhoneLargeFont() {
+        dialogProbe("15_location_360dp_font130") { LocationDialog(Storage.Kind.DOWNLOAD) {} }
+        Storage.BASES.forEach { compose.onNodeWithText(it, useUnmergedTree = true).assertExists() } // 6개 폴더 모두 표시
+        Storage.BASES.forEach { assertTextNotCut(it) }
+    }
 
     // 대화상자 캡처(애니메이션이 끝날 때까지 시계 자동 진행)
     private fun dialogProbe(name: String, body: @androidx.compose.runtime.Composable () -> Unit) {
