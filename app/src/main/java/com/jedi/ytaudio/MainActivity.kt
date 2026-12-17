@@ -390,7 +390,8 @@ fun HeaderBar(info: String, chips: @Composable () -> Unit) {
 
 @Composable
 fun Chip(text: String, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, contentPadding = PaddingValues(12.dp, 4.dp), modifier = Modifier.height(34.dp)) {
+    // 높이를 고정하지 않고 최소 높이만 둔다 → 큰 글씨에서도 글자 위아래가 잘리지 않음
+    OutlinedButton(onClick = onClick, contentPadding = PaddingValues(12.dp, 4.dp), modifier = Modifier.heightIn(min = 34.dp)) {
         Text(text, fontSize = 13.sp)
     }
 }

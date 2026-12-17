@@ -159,6 +159,19 @@ class ScreenshotTest {
         compose.waitForIdle()
         screen(name)
     }
+    @Test fun locationDialog() = dialogProbe("09_location_dialog") { LocationDialog(Storage.Kind.EDIT) {} }
+
+    @Test
+    @Config(qualifiers = "w360dp-h740dp-xhdpi", fontScale = 1.3f)
+    fun locationDialog_smallPhoneLargeFont() = dialogProbe("15_location_360dp_font130") { LocationDialog(Storage.Kind.DOWNLOAD) {} }
+
+    // ── 위치 대화상자가 idle 되지 않는 원인 좁히기 ──
+    private fun dialogProbe(name: String, body: @androidx.compose.runtime.Composable () -> Unit) {
+        compose.mainClock.autoAdvance = true
+        compose.setContent { MyMyTheme { body() } }
+        compose.waitForIdle()
+        screen(name)
+    }
     @Test fun dialogWithTextField_isIdle() = dialogProbe("p_dialog_textfield") {
         androidx.compose.ui.window.Dialog(onDismissRequest = {}) {
             androidx.compose.material3.OutlinedTextField("MyMy", {}, label = { androidx.compose.material3.Text("하위 폴더") })
