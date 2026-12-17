@@ -132,6 +132,7 @@ class AppState(private val scope: CoroutineScope, private val snackbar: Snackbar
     var saveTarget by mutableStateOf<List<Track>?>(null)   // '플레이리스트로 저장' 대화상자
     var saveDefault by mutableStateOf("")
     var editing by mutableStateOf<Downloads.Saved?>(null)     // 구간 편집 화면
+    var showSettings by mutableStateOf(false)
 
     private var pendingShare: String? = null
     private val listener = object : Player.Listener {
@@ -342,6 +343,7 @@ fun AppScreen(s: AppState, snackbar: SnackbarHostState) {
     SaveDialog(s)
     AddToListDialog(s)
     s.editing?.let { item -> EditorDialog(s, item) { s.editing = null } }
+    if (s.showSettings) SettingsDialog { s.showSettings = false }
 }
 
 @Composable
@@ -361,6 +363,7 @@ fun SearchBox(s: AppState) {
         FilledIconButton(onClick = { focus.clearFocus(); s.submit() }, modifier = Modifier.size(52.dp), shape = RoundedCornerShape(12.dp)) {
             Icon(Icons.Filled.Search, "검색")
         }
+        IconButton(onClick = { s.showSettings = true }) { Icon(Icons.Filled.Settings, "설정", tint = Sub) }
     }
 }
 
@@ -532,9 +535,12 @@ fun MoreMenu(t: Track, s: AppState) {
 fun SavedView(s: AppState) {
     val items = Downloads.saved.values.sortedByDescending { it.savedAt }
     val active = Downloads.progress.size
+    val where = "저장 위치: " + Storage.describe(Storage.get(Storage.Kind.DOWNLOAD)) +
+        "\n편집본: " + Storage.describe(Storage.get(Storage.Kind.EDIT))
     if (items.isEmpty() && active == 0) {
-        Box(Modifier.fillMaxSize().padding(24.dp), Alignment.Center) {
-            Text("저장된 곡이 없습니다.\n곡 옆의 ⬇ 버튼을 누르면 휴대폰에 저장되고,\n데이터 없이 재생할 수 있습니다.\n\n✂ 버튼으로 원하는 구간만 잘라 저장할 수 있습니다.\n저장 위치: 음악/MyMy", color = Sub, fontSize = 14.sp)
+        Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            TextButton(onClick = { s.showSettings = true }) { Text("$where\n(눌러서 변경)", color = Sub, fontSize = 12.sp) }
+            Text("저장된 곡이 없습니다.\n곡 옆의 ⬇ 버튼을 누르면 휴대폰에 저장되고,\n데이터 없이 재생할 수 있습니다.\n\n✂ 버튼으로 원하는 구간만 잘라 저장할 수 있습니다.", color = Sub, fontSize = 14.sp)
         }
         return
     }
@@ -549,6 +555,8 @@ fun SavedView(s: AppState) {
                 Chip("▶ 전체") { s.setQueue(tracks, 0) }
                 Chip("셔플") { s.setQueue(tracks.shuffled(), 0) }
             }
+            Text(where + "  · 변경", color = Sub, fontSize = 12.sp,
+                modifier = Modifier.fillMaxWidth().clickable { s.showSettings = true }.padding(4.dp, 0.dp, 4.dp, 8.dp))
         }
         itemsIndexed(items, key = { _, it -> it.track.id }) { i, it ->
             var confirm by remember { mutableStateOf(false) }

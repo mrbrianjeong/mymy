@@ -143,6 +143,7 @@ fun EditorDialog(s: AppState, item: Downloads.Saved, onClose: () -> Unit) {
     var exporting by remember { mutableStateOf(false) }
     var exportProgress by remember { mutableIntStateOf(0) }
     var transformer by remember { mutableStateOf<Transformer?>(null) }
+    var showLocation by remember { mutableStateOf(false) }
 
     val startMs = (range.start * duration).toLong()
     val endMs = (range.endInclusive * duration).toLong()
@@ -306,7 +307,15 @@ fun EditorDialog(s: AppState, item: Downloads.Saved, onClose: () -> Unit) {
                     color = ESub, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp),
                 )
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("저장 위치", color = ESub, fontSize = 12.sp)
+                        Text(Storage.describe(Storage.get(Storage.Kind.EDIT)), fontSize = 14.sp)
+                    }
+                    TextButton(onClick = { showLocation = true }, enabled = !exporting) { Text("변경") }
+                }
+                Spacer(Modifier.height(8.dp))
                 if (exporting) {
                     LinearProgressIndicator(progress = { exportProgress / 100f }, modifier = Modifier.fillMaxWidth(), color = EAccent)
                     Text("저장 중… $exportProgress%", color = ESub, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
@@ -315,6 +324,7 @@ fun EditorDialog(s: AppState, item: Downloads.Saved, onClose: () -> Unit) {
                         Text("새 파일로 저장", fontSize = 16.sp)
                     }
                 }
+                if (showLocation) LocationDialog(Storage.Kind.EDIT) { showLocation = false }
             }
         }
     }

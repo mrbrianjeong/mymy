@@ -1,11 +1,7 @@
 package com.jedi.ytaudio
 
-import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
-import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
 import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,8 +17,7 @@ import java.io.FileOutputStream
 /**
  * 곡 저장(오프라인 재생).
  * - 원본 오디오 스트림(m4a/webm)을 그대로 받아 저장하므로 음질 손실이 없다.
- * - Android 10+ : 공용 '음악/MyMy' 폴더(MediaStore) → 다른 음악 앱에서도 보이고 앱을 지워도 남는다.
- * - Android 8~9 : 앱 전용 음악 폴더.
+ * - 저장 위치는 Storage 설정을 따른다(기본: Music/MyMy, 편집본은 따로 지정 가능).
  * - 저장된 곡은 재생할 때 자동으로 로컬 파일을 쓴다.
  */
 object Downloads {
@@ -93,10 +88,7 @@ object Downloads {
 
     fun delete(id: String) {
         val s = saved[id] ?: return
-        val uri = Uri.parse(s.uri)
-        runCatching {
-            if (uri.scheme == "file") File(uri.path!!).delete() else ctx.contentResolver.delete(uri, null, null)
-        }
+        Storage.delete(Uri.parse(s.uri))
         saved.remove(id)
         persist()
     }
@@ -106,7 +98,7 @@ object Downloads {
         val tmp = File(ctx.cacheDir, "${t.id}.part")
         try {
             val src = download(t, tmp)
-            val uri = publish(t, tmp, src.ext, src.mime)
+            val uri = publish(t, tmp, src.ext, src.mime, Storage.Kind.DOWNLOAD)
             withContext(Dispatchers.Main) {
                 saved[t.id] = Saved(t, uri.toString(), tmp.length(), System.currentTimeMillis())
                 persist()
@@ -175,7 +167,7 @@ object Downloads {
         scope.launch {
             val t = Track("${orig.videoId}~${System.currentTimeMillis()}", "${orig.title} [$label]", orig.channel, durationMs / 1000)
             try {
-                val uri = publish(t, file, "m4a", "audio/mp4")
+                val uri = publish(t, file, "m4a", "audio/mp4", Storage.Kind.EDIT)
                 val size = file.length()
                 withContext(Dispatchers.Main) {
                     saved[t.id] = Saved(t, uri.toString(), size, System.currentTimeMillis())
@@ -190,38 +182,6 @@ object Downloads {
         }
     }
 
-    private fun publish(t: Track, tmp: File, ext: String, mime: String): Uri {
-        val src = YouTube.AudioSrc("", ext, mime)
-        val name = fileName(t, src.ext)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val resolver = ctx.contentResolver
-            val values = ContentValues().apply {
-                put(MediaStore.Audio.Media.DISPLAY_NAME, name)
-                put(MediaStore.Audio.Media.MIME_TYPE, src.mime)
-                put(MediaStore.Audio.Media.TITLE, t.title)
-                put(MediaStore.Audio.Media.ARTIST, t.channel)
-                put(MediaStore.Audio.Media.ALBUM, "MyMy")
-                put(MediaStore.Audio.Media.RELATIVE_PATH, Environment.DIRECTORY_MUSIC + "/MyMy")
-                put(MediaStore.Audio.Media.IS_PENDING, 1)
-            }
-            val col = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-            val uri = resolver.insert(col, values) ?: error("저장 위치를 만들 수 없습니다")
-            try {
-                resolver.openOutputStream(uri)!!.use { os -> tmp.inputStream().use { it.copyTo(os) } }
-                values.clear()
-                values.put(MediaStore.Audio.Media.IS_PENDING, 0)
-                resolver.update(uri, values, null, null)
-            } catch (e: Exception) {
-                resolver.delete(uri, null, null)
-                throw e
-            }
-            return uri
-        }
-        val dir = File(ctx.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "MyMy").apply { mkdirs() }
-        var f = File(dir, name)
-        var i = 1
-        while (f.exists()) f = File(dir, name.substringBeforeLast('.') + " ($i)." + src.ext).also { i++ }
-        tmp.copyTo(f)
-        return Uri.fromFile(f)
-    }
+    private fun publish(t: Track, tmp: File, ext: String, mime: String, kind: Storage.Kind): Uri =
+        Storage.write(kind, fileName(t, ext), mime, t.title, t.channel, tmp)
 }

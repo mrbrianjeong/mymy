@@ -9,6 +9,7 @@ class App : Application() {
         super.onCreate()
         YouTube.init()
         Store.init(this)
+        Storage.init(this)
         Downloads.init(this)
     }
 }
