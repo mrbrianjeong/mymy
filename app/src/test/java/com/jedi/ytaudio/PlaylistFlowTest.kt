@@ -6,7 +6,10 @@ import android.os.Looper
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -67,6 +70,8 @@ class PlaylistFlowTest {
     }
 
     private fun settle() = repeat(6) { compose.mainClock.advanceTimeBy(100); shadowOf(Looper.getMainLooper()).idle() }
+    /** 팝업(DropdownMenu) 항목은 Robolectric에서 터치 주입이 안 되므로 클릭 동작을 직접 실행 */
+    private fun SemanticsNodeInteraction.tapMenuItem() = performSemanticsAction(SemanticsActions.OnClick)
     private fun ids(list: String) = st.lists[list].orEmpty().map { it.id }
 
     /** 재생 중인 곡 → 플레이어 막대의 '재생목록에 추가' 버튼 */
@@ -88,7 +93,7 @@ class PlaylistFlowTest {
         show { tab = 3 }
         compose.onAllNodesWithContentDescription("더보기")[0].performClick(); settle()
         captureScreenRoboImage("$out/17_saved_menu.png")
-        compose.onNodeWithText("재생목록에 추가").performClick(); settle()
+        compose.onNodeWithText("재생목록에 추가").tapMenuItem(); settle()
         compose.onNodeWithTag("addToList_드라이브").performClick(); settle()
         assertEquals(listOf(sample[0].id), ids("드라이브")) // 가장 최근 저장한 곡이 맨 위
     }
@@ -114,7 +119,7 @@ class PlaylistFlowTest {
         show { queue = sample; index = 0; tab = 1 }
         compose.onAllNodesWithContentDescription("더보기")[2].performClick(); settle()
         captureScreenRoboImage("$out/18_queue_menu.png")
-        compose.onNode(hasText("재생목록에 추가")).performClick(); settle()
+        compose.onNode(hasText("재생목록에 추가")).tapMenuItem(); settle()
         compose.onNodeWithTag("addToList_드라이브").performClick(); settle()
         assertEquals(listOf(sample[2].id), ids("드라이브"))
     }
@@ -124,7 +129,7 @@ class PlaylistFlowTest {
     fun result_menu_createNewList() {
         show { results = sample; message = null }
         compose.onAllNodesWithContentDescription("더보기")[1].performClick(); settle()
-        compose.onNodeWithText("재생목록에 추가").performClick(); settle()
+        compose.onNodeWithText("재생목록에 추가").tapMenuItem(); settle()
         compose.onNodeWithTag("newListButton").performClick(); settle()
         compose.onNodeWithTag("newListCreate").assertIsNotEnabled()  // 이름 없으면 비활성
         compose.onNodeWithTag("newListField").performTextInput("운동할 때"); settle()
