@@ -39,6 +39,10 @@ fun SettingsDialog(onDismiss: () -> Unit) {
         DialogTopBar("설정", onDismiss)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 Spacer(Modifier.height(4.dp))
+                Text("오디오 언어", color = SSub, fontSize = 13.sp)
+                Spacer(Modifier.height(6.dp))
+                LanguagePrefRow()
+                Spacer(Modifier.height(16.dp))
                 Text("저장 위치", color = SSub, fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
                 Storage.Kind.entries.forEach { k ->
@@ -55,6 +59,25 @@ fun SettingsDialog(onDismiss: () -> Unit) {
             }
     }
     editing?.let { k -> LocationDialog(k) { editing = null } }
+}
+
+/** 기본 오디오 언어: 유튜브 자동 더빙(다국어 오디오)이 있는 영상에서 어떤 언어로 들을지 */
+@Composable
+fun LanguagePrefRow() {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(SPanel).padding(14.dp, 12.dp)) {
+        Text("기본으로 들을 언어", fontWeight = FontWeight.SemiBold)
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            AudioLang.Pref.entries.forEach { p ->
+                FilterChip(selected = AudioLang.pref == p, onClick = { AudioLang.setPref(p) },
+                    label = { Text(p.label) }, modifier = Modifier.testTag("langPref_${p.code}"))
+            }
+        }
+        Text(
+            "일부 영상에는 원본 외에 유튜브 자동 더빙(영어 등) 소리가 있습니다. 한국어: 한국어 소리를 먼저(없으면 원본), " +
+                "원본 언어: 항상 원래 소리, 영어: 영어 더빙을 먼저. 곡마다 재생 막대의 언어 표시를 눌러 바꿀 수 있습니다.",
+            color = SSub, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 8.dp),
+        )
+    }
 }
 
 /** 현재 위치 한 줄 + 변경 */

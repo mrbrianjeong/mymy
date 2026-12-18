@@ -104,7 +104,8 @@ object HttpDownloader : Downloader() {
 object YouTube {
     private val yt: StreamingService get() = ServiceList.YouTube
     private const val URL_TTL_MS = 3 * 60 * 60 * 1000L
-    private val audioCache = ConcurrentHashMap<String, Pair<Long, AudioSrc>>()
+    /** 영상별 오디오 스트림 목록(언어 트랙 전부) — 언어를 바꿔도 다시 추출하지 않게 */
+    private val optionsCache = ConcurrentHashMap<String, Pair<Long, List<AudioOption>>>()
 
     /** 실제 오디오 스트림 (URL, 확장자, MIME) */
     data class AudioSrc(val url: String, val ext: String, val mime: String)
@@ -164,34 +165,45 @@ object YouTube {
             StreamingService.LinkType.STREAM -> {
                 val info = StreamInfo.getInfo(yt, url)
                 val t = Track(info.id, info.name, info.uploaderName ?: "", info.duration)
-                audioCache[info.id] = System.currentTimeMillis() to pickAudio(info)
+                optionsCache[info.id] = System.currentTimeMillis() to options(info)
                 info.name to listOf(t)
             }
             else -> throw IllegalArgumentException("영상 또는 재생목록 URL이 아닙니다")
         }
     }
 
-    private fun pickAudio(info: StreamInfo): AudioSrc {
+    /** 재생 가능한 오디오 스트림 전부(언어 트랙 정보 포함) */
+    private fun options(info: StreamInfo): List<AudioOption> {
         val prog = info.audioStreams.filter { it.isUrl && it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }
-        val best = prog.filter { it.format == MediaFormat.M4A }.maxByOrNull { it.averageBitrate }
-            ?: prog.maxByOrNull { it.averageBitrate }
-            ?: throw IllegalStateException("재생 가능한 오디오 스트림이 없습니다")
-        val f = best.format
-        val ext = if (f == MediaFormat.M4A) "m4a" else f?.suffix ?: "webm"
-        val mime = if (f == MediaFormat.M4A) "audio/mp4" else f?.mimeType ?: "audio/webm"
-        return AudioSrc(best.content, ext, mime)
+        if (prog.isEmpty()) throw IllegalStateException("재생 가능한 오디오 스트림이 없습니다")
+        return prog.map { s ->
+            val f = s.format
+            AudioOption(
+                url = s.content,
+                ext = if (f == MediaFormat.M4A) "m4a" else f?.suffix ?: "webm",
+                mime = if (f == MediaFormat.M4A) "audio/mp4" else f?.mimeType ?: "audio/webm",
+                bitrate = s.averageBitrate,
+                trackId = s.audioTrackId,
+                lang = s.audioLocale?.toLanguageTag(),
+                type = s.audioTrackType?.name,
+                name = s.audioTrackName,
+            )
+        }
     }
 
     /** 영상 id → 실제 오디오 스트림 (블로킹, 백그라운드 스레드에서 호출) */
     fun audioSource(id: String): AudioSrc {
-        audioCache[id]?.let { (t, a) -> if (System.currentTimeMillis() - t < URL_TTL_MS) return a }
-        val info = StreamInfo.getInfo(yt, "https://www.youtube.com/watch?v=$id")
-        val src = pickAudio(info)
-        audioCache[id] = System.currentTimeMillis() to src
-        return src
+        val opts = optionsCache[id]?.takeIf { System.currentTimeMillis() - it.first < URL_TTL_MS }?.second
+            ?: options(StreamInfo.getInfo(yt, "https://www.youtube.com/watch?v=$id")).also {
+                optionsCache[id] = System.currentTimeMillis() to it
+            }
+        // 언어 선택: 기본 한국어(없으면 원본), 곡별로 고른 언어가 있으면 그것
+        val o = AudioLang.pick(opts, AudioLang.pref, AudioLang.overrides[id])
+        AudioLang.publish(id, opts, o)
+        return AudioSrc(o.url, o.ext, o.mime)
     }
 
     fun invalidate(id: String) {
-        audioCache.remove(id)
+        optionsCache.remove(id)
     }
 }

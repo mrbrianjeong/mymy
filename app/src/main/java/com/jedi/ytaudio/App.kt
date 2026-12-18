@@ -12,6 +12,7 @@ class App : Application() {
         Storage.init(this)
         Downloads.init(this)
         AudioFx.init(this)
+        AudioLang.init(this)
     }
 }
 

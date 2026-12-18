@@ -721,6 +721,33 @@ fun SavedView(s: AppState) {
     }
 }
 
+/** 재생 중인 곡의 오디오 언어(원본·자동 더빙) 선택 */
+@Composable
+fun LanguageChip(videoId: String) {
+    val choices = AudioLang.choices[videoId] ?: return
+    if (choices.size <= 1) return
+    val cur = choices.firstOrNull { it.trackId == AudioLang.chosen[videoId] } ?: choices.first()
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(Modifier.padding(start = 6.dp).clip(RoundedCornerShape(6.dp)).background(Line).testTag("langChip")
+            .clickable { open = true }.padding(6.dp, 1.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Translate, null, tint = Accent, modifier = Modifier.size(12.dp))
+            Spacer(Modifier.width(3.dp))
+            Text(cur.label, color = Color(0xFFE8EAED), fontSize = 11.sp, maxLines = 1)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            Text("오디오 언어", color = Sub, fontSize = 12.sp, modifier = Modifier.padding(16.dp, 4.dp))
+            choices.forEach { c ->
+                DropdownMenuItem(
+                    text = { Text(c.label + if (c.trackId == cur.trackId) "  ✓" else "") },
+                    modifier = Modifier.testTag("lang_${c.trackId}"),
+                    onClick = { open = false; if (c.trackId != cur.trackId) AudioLang.choose(videoId, c.trackId) },
+                )
+            }
+        }
+    }
+}
+
 /** 재설치 전 곡 등 다른 설치본이 만든 파일을 찾으려면 음악 파일 권한이 필요 */
 @Composable
 fun PermissionBanner(s: AppState) {
@@ -748,7 +775,12 @@ fun PlayerBar(s: AppState) {
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
                     Text(t?.title ?: "재생 중인 곡 없음", fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(t?.channel ?: "", color = Sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(t?.channel ?: "", color = Sub, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false))
+                        // 자동 더빙 등 언어 트랙이 여러 개인 곡: 지금 언어 표시 + 바꾸기(저장된 파일은 언어가 정해져 있으므로 제외)
+                        if (t != null && !Downloads.isSaved(t.id)) LanguageChip(t.videoId)
+                    }
                 }
                 if (t != null) {
                     DownloadButton(t, s)

@@ -106,6 +106,19 @@ class PlaybackService : MediaSessionService() {
             }
         })
 
+        AudioLang.reloadHook = { id ->
+            val cur = player.currentMediaItem
+            if (cur != null && cur.mediaId == id) {
+                val idx = player.currentMediaItemIndex; val pos = player.currentPosition; val play = player.playWhenReady
+                // URI를 살짝 바꿔야 플레이어가 새 스트림을 다시 불러온다(곡 id는 그대로)
+                val uri = Track.streamUri(id).buildUpon().appendQueryParameter("r", System.nanoTime().toString()).build()
+                player.replaceMediaItem(idx, cur.buildUpon().setUri(uri).build())
+                player.seekTo(idx, pos)
+                player.prepare()
+                player.playWhenReady = play
+            }
+        }
+
         Store.loadQueue()?.let { q ->
             player.setMediaItems(q.tracks.map { it.toMediaItem() }, q.index, q.position)
         }
@@ -152,6 +165,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        AudioLang.reloadHook = null
         persist()
         session?.run {
             player.release()
