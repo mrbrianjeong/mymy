@@ -145,10 +145,14 @@ fun EditorDialog(s: AppState, item: Downloads.Saved, onClose: () -> Unit) {
     var exportProgress by remember { mutableIntStateOf(0) }
     var transformer by remember { mutableStateOf<Transformer?>(null) }
     var showLocation by remember { mutableStateOf(false) }
+    var fadeIn by remember { mutableStateOf(false) }      // 시작 1초 페이드 인
+    var fadeOut by remember { mutableStateOf(true) }      // 끝 2초 페이드 아웃(잘라낸 끝이 뚝 끊기지 않게)
+    var outName by remember { mutableStateOf("") }
 
     val startMs = (range.start * duration).toLong()
     val endMs = (range.endInclusive * duration).toLong()
     val resultMs = if (cutMode) duration - (endMs - startMs) else endMs - startMs
+    val defaultName = item.track.title + " [" + (if (cutMode) "${fmt(startMs)}~${fmt(endMs)} 삭제" else "${fmt(startMs)}~${fmt(endMs)}") + "]"
 
     // 재생 위치·길이 추적(화면 표시용). 구간 멈춤/건너뛰기는 SectionPreview가 정확한 위치에서 처리한다
     LaunchedEffect(player) {
@@ -190,36 +194,23 @@ fun EditorDialog(s: AppState, item: Downloads.Saved, onClose: () -> Unit) {
         if (duration <= 0 || resultMs < 500) return s.toast("구간이 너무 짧습니다")
         stopPreview()
         player.pause()
-        fun clip(a: Long, b: Long) = EditedMediaItem.Builder(
-            MediaItem.Builder().setUri(uri).setClippingConfiguration(
-                MediaItem.ClippingConfiguration.Builder().setStartPositionMs(a).setEndPositionMs(b).build()
-            ).build()
-        ).setRemoveVideo(true).build()
-        val parts = if (!cutMode) listOf(clip(startMs, endMs))
-        else listOfNotNull(if (startMs > 300) clip(0, startMs) else null, if (duration - endMs > 300) clip(endMs, duration) else null)
-        if (parts.isEmpty()) return s.toast("남는 구간이 없습니다")
-
+        val plan = TrimPlan.of(cutMode, startMs, endMs, duration, if (fadeIn) 1000 else 0, if (fadeOut) 2000 else 0)
+        if (plan.parts.isEmpty()) return s.toast("남는 구간이 없습니다")
         val out = File(ctx.cacheDir, "edit_${System.currentTimeMillis()}.m4a")
-        val label = if (cutMode) "${fmt(startMs)}~${fmt(endMs)} 삭제" else "${fmt(startMs)}~${fmt(endMs)}"
-        val t = Transformer.Builder(ctx)
-            .setAudioMimeType(MimeTypes.AUDIO_AAC)
-            .addListener(object : Transformer.Listener {
-                override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                    exporting = false
-                    Downloads.addEdited(item.track, label, out, resultMs)
-                    onClose()
-                }
-                override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
-                    exporting = false
-                    out.delete()
-                    s.toast("편집 저장 실패: ${exportException.message}")
-                }
-            })
-            .build()
-        transformer = t
+        val title = outName.trim().ifEmpty { defaultName }
         exportProgress = 0
         exporting = true
-        t.start(Composition.Builder(EditedMediaItemSequence(parts)).build(), out.absolutePath)
+        transformer = Trimmer.export(ctx, uri, plan, out, object : Trimmer.Callback {
+            override fun onDone(out: File) {
+                exporting = false
+                Downloads.addEdited(item.track, title, out, plan.resultMs)
+                onClose()
+            }
+            override fun onError(message: String) {
+                exporting = false
+                s.toast("편집 저장 실패: $message")
+            }
+        })
     }
 
     FullScreenDialog({ if (!exporting) onClose() }, "editorDialog") {
@@ -301,6 +292,23 @@ fun EditorDialog(s: AppState, item: Downloads.Saved, onClose: () -> Unit) {
                 Text(
                     "결과 길이 ${fmtPrecise(resultMs)} (원본 ${fmtPrecise(duration)}) · 원본은 그대로 두고 새 파일로 저장합니다",
                     color = ESub, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp),
+                )
+
+                Spacer(Modifier.height(12.dp))
+                Text("부드럽게", color = ESub, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = fadeIn, onClick = { fadeIn = !fadeIn }, label = { Text("시작 페이드 인 1초") },
+                        modifier = Modifier.testTag("fadeIn"))
+                    FilterChip(selected = fadeOut, onClick = { fadeOut = !fadeOut }, label = { Text("끝 페이드 아웃 2초") },
+                        modifier = Modifier.testTag("fadeOut"))
+                }
+                if (cutMode) Text("잘라낸 부분을 이어붙이는 곳은 자동으로 짧게 다듬어 '툭' 소리가 나지 않게 합니다", color = ESub, fontSize = 11.sp)
+
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = outName, onValueChange = { outName = it }, singleLine = true,
+                    label = { Text("저장할 이름") }, placeholder = { Text(defaultName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    modifier = Modifier.fillMaxWidth().testTag("editName"),
                 )
 
                 Spacer(Modifier.height(16.dp))

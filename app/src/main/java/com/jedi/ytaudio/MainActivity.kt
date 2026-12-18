@@ -658,6 +658,9 @@ fun TrackMenu(t: Track, s: AppState, queueOps: Boolean = true, extra: List<MenuA
         }
         add(MenuAction("재생목록에 추가", Icons.Filled.PlaylistAdd) { s.askAdd(listOf(t)) })
         add(MenuAction(if (fav) "즐겨찾기 해제" else "즐겨찾기 추가", if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder) { s.toggleFav(t) })
+        Downloads.saved[t.id]?.let { saved ->
+            if (extra.none { it.label == "구간 편집" }) add(MenuAction("구간 편집(잘라서 저장)", Icons.Filled.ContentCut) { s.editing = saved })
+        }
         addAll(extra)
     }
     Box {
@@ -783,7 +786,9 @@ fun PlayerBar(s: AppState) {
                     }
                 }
                 if (t != null) {
-                    DownloadButton(t, s)
+                    val saved = Downloads.saved[t.id]
+                    if (saved != null) SmallIcon(Icons.Filled.ContentCut, "구간 편집", Accent) { s.editing = saved }
+                    else DownloadButton(t, s)
                     SmallIcon(Icons.Filled.PlaylistAdd, "재생목록에 추가") { s.askAdd(listOf(t)) }
                     val fav = s.isFav(t.id)
                     IconButton(onClick = { s.toggleFav(t) }) {

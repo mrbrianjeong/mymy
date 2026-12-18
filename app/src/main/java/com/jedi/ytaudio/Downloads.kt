@@ -186,9 +186,9 @@ object Downloads {
     }
 
     /** 구간 편집 결과(m4a)를 저장 목록에 새 항목으로 추가한다. 원본은 그대로 둔다 */
-    fun addEdited(orig: Track, label: String, file: File, durationMs: Long) {
+    fun addEdited(orig: Track, title: String, file: File, durationMs: Long) {
         scope.launch {
-            val t = Track("${orig.videoId}~${System.currentTimeMillis()}", "${orig.title} [$label]", orig.channel, durationMs / 1000)
+            val t = Track("${orig.videoId}~${System.currentTimeMillis()}", title, orig.channel, durationMs / 1000)
             try {
                 val uri = publish(t, file, "m4a", "audio/mp4", Storage.Kind.EDIT)
                 val size = file.length()
