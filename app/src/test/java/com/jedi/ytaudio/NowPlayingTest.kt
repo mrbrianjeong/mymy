@@ -17,6 +17,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.test.utils.CapturingRenderersFactory
@@ -194,6 +196,44 @@ class NowPlayingTest {
 
         compose.onNodeWithTag("lyric_9", useUnmergedTree = true).performClick(); settle()
         assertEquals("가사 줄을 누르면 그 위치로", 45_000.0, player.currentPosition.toDouble(), 300.0)
+    }
+
+    /** 싱크 조절: 느리게/빠르게 버튼, 줄 길게 눌러 맞추기, 숫자 눌러 원래대로, 출처 바꾸기 */
+    @Test fun lyrics_syncAdjust_and_sourceSwitch() {
+        val lines = (0 until 12).map { LyricLine(it * 5000L, "가사 ${it + 1}번째 줄") }
+        val a = Lyrics(lines, synced = true, source = "유튜브 자동 자막")
+        val b = Lyrics(lines.map { it.copy(text = "원곡 " + it.text) }, synced = true, source = "LRCLIB", note = "원곡 시간 — 테스트 · 싱크 조절로 맞춰 쓰세요")
+        LyricsRepo.states[songs[0].id] = LyricsRepo.State.Ready(a, listOf(a, b))
+        open()
+        compose.onNodeWithTag("np_tab_1").performClick(); settle()
+        compose.runOnIdle { player.seekTo(12_000); st.position = 12_000 }
+        settle(1200)
+        compose.onNodeWithTag("lyric_current", useUnmergedTree = true).assertTextEquals("가사 3번째 줄")
+
+        // 가사가 노래보다 먼저 나옴 → '느리게' 6번 = +3초 → 2번째 줄
+        repeat(6) { compose.onNodeWithTag("syncLater").performClick(); settle(200) }
+        compose.onNodeWithTag("syncLabel").assertTextEquals("+3.0초")
+        settle(800)
+        compose.onNodeWithTag("lyric_current", useUnmergedTree = true).assertTextEquals("가사 2번째 줄")
+        assertEquals(3000L, LyricsRepo.offsetOf(songs[0], a))
+
+        // 지금 들리는 곳이 10번째 줄(45초)이라고 길게 누르기 → 그 줄이 강조
+        compose.onNodeWithTag("lyricsList").performScrollToIndex(9); settle()
+        compose.onNodeWithTag("lyric_9", useUnmergedTree = true).performTouchInput { longClick() }; settle(1200)
+        compose.onNodeWithTag("lyric_current", useUnmergedTree = true).assertTextEquals("가사 10번째 줄")
+        assertEquals(12_000L - 45_000L, LyricsRepo.offsetOf(songs[0], a))
+        captureScreenRoboImage("$out/78_lyrics_sync.png")
+
+        // 숫자 누르면 원래대로
+        compose.onNodeWithTag("syncLabel").performClick(); settle(1200)
+        assertEquals(0L, LyricsRepo.offsetOf(songs[0], a))
+        compose.onNodeWithTag("lyric_current", useUnmergedTree = true).assertTextEquals("가사 3번째 줄")
+
+        // 출처 바꾸기
+        compose.onNodeWithTag("lyricsSource").performClick(); settle()
+        compose.onNodeWithTag("lysrc_1").tapMenuItem(); settle(1200)
+        compose.onNodeWithTag("lyric_current", useUnmergedTree = true).assertTextEquals("원곡 가사 3번째 줄")
+        assertEquals("LRCLIB", (LyricsRepo.states[songs[0].id] as LyricsRepo.State.Ready).lyrics.source)
     }
 
     @Test fun lyrics_notFound_showsRetry() {

@@ -70,6 +70,36 @@ Language: ko
         assertNull(LyricsRepo.pickLrclib(emptyList(), 200))
     }
 
+    /** 길이가 다른 영상: 시간 없는 가사가 먼저, '원곡 시간' 가사도 함께(직접 싱크 맞춤용). ±2초만 그대로 시간 가사 */
+    @Test fun lrclibOptions_mismatchGivesPlainAndOriginalTiming() {
+        val c = listOf(LyricsRepo.LrcCandidate("LOVE ATTACK", "RESCENE", 190.0, "[00:10.00]a\n[00:15.00]b", "a\nb"))
+        val o = LyricsRepo.lrclibOptions(c, 213)
+        assertEquals(2, o.size)
+        assertFalse(o[0].synced)
+        assertTrue(o[1].synced); assertTrue(o[1].label.contains("원곡 시간"))
+        assertTrue(LyricsRepo.lrclibOptions(c, 191).single().synced)
+        assertEquals(2, LyricsRepo.lrclibOptions(c, 194).size) // 4초 차이는 이제 맞지 않는 것으로 본다
+    }
+
+    @Test fun looksLive_detectsStageAndCovers() {
+        assertTrue(LyricsRepo.looksLive("RESCENE (리센느) - 'LOVE ATTACK' Stage @ AAA 2026"))
+        assertTrue(LyricsRepo.looksLive("[직캠] 리센느 LOVE ATTACK"))
+        assertTrue(LyricsRepo.looksLive("밤편지 커버"))
+        assertFalse(LyricsRepo.looksLive("아이유 - 밤편지 (Official Audio)"))
+    }
+
+    /** 무대 영상은 길이가 우연히 맞아도 영상 자체 자막(시간 정확)을 LRCLIB보다 먼저 */
+    @Test fun findAll_liveVideo_prefersAutoSubtitleOverLrclib() {
+        val vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n하나\n\n00:00:02.000 --> 00:00:03.000\n둘\n\n00:00:03.000 --> 00:00:04.000\n셋\n"
+        val lrcJson = """[{"trackName":"LOVE ATTACK","artistName":"RESCENE","duration":213,"syncedLyrics":"[00:01.00]a\n[00:02.00]b","plainLyrics":"a\nb"}]"""
+        LyricsRepo.httpGet = { url -> if ("lrclib" in url) lrcJson else vtt }
+        LyricsRepo.subtitleSource = { listOf(SubtitleOption("ko", true, "u-auto")) }
+        val live = LyricsRepo.findAll(Track("abcdefghijk", "RESCENE 'LOVE ATTACK' Stage", "STARNEWS", 213))
+        assertEquals(listOf("유튜브 자동 자막", "LRCLIB"), live.map { it.source })
+        val mv = LyricsRepo.findAll(Track("abcdefghijk", "RESCENE 'LOVE ATTACK' MV", "RESCENE", 213))
+        assertEquals(listOf("LRCLIB", "유튜브 자동 자막"), mv.map { it.source })
+    }
+
     @Test fun cleanQuery_removesNoise() {
         assertEquals("존박이 부르는 아이유 밤편지", LyricsRepo.cleanQuery("[COVER] 존박이 부르는 아이유 '밤편지' 커버🌙", "존박 John Park")
             .replace(" 존박 John Park", ""))

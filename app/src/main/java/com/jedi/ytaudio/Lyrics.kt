@@ -1,5 +1,7 @@
 package com.jedi.ytaudio
 
+import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.runtime.mutableStateMapOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +15,8 @@ import kotlin.math.abs
 data class LyricLine(val timeMs: Long?, val text: String)
 
 data class Lyrics(val lines: List<LyricLine>, val synced: Boolean, val source: String, val note: String? = null) {
+    /** 출처 이름(목록·싱크 저장용) */
+    val label get() = source + (if (synced) "" else " (시간 없음)") + (if (note?.startsWith("원곡 시간") == true) " · 원곡 시간" else "")
     /** 재생 위치에 해당하는 줄(시간 가사만). 첫 줄 전이면 -1 */
     fun indexAt(positionMs: Long): Int {
         if (!synced) return -1
@@ -38,12 +42,34 @@ data class SubtitleOption(val lang: String, val auto: Boolean, val url: String)
 object LyricsRepo {
     sealed class State {
         data object Loading : State()
-        data class Ready(val lyrics: Lyrics) : State()
+        /** lyrics: 지금 보여줄 가사, all: 고를 수 있는 다른 출처들(같은 것 포함) */
+        data class Ready(val lyrics: Lyrics, val all: List<Lyrics> = listOf(lyrics)) : State()
         data object NotFound : State()
         data class Failed(val message: String) : State()
     }
 
     val states = mutableStateMapOf<String, State>()
+
+    // ───── 싱크 보정(곡·출처마다 밀리초, 양수면 가사를 늦게) ─────
+    val offsets = mutableStateMapOf<String, Long>()
+    private var prefs: SharedPreferences? = null
+    fun init(c: Context) {
+        prefs = c.getSharedPreferences("lyrics_sync", Context.MODE_PRIVATE)
+        prefs!!.all.forEach { (k, v) -> (v as? Long)?.let { offsets[k] = it } }
+    }
+    fun offsetKey(t: Track, ly: Lyrics) = t.id + "|" + ly.label
+    fun offsetOf(t: Track, ly: Lyrics): Long = offsets[offsetKey(t, ly)] ?: 0L
+    fun setOffset(t: Track, ly: Lyrics, ms: Long) {
+        val k = offsetKey(t, ly); val v = ms.coerceIn(-600_000L, 600_000L)
+        if (v == 0L) offsets.remove(k) else offsets[k] = v
+        prefs?.edit()?.apply { if (v == 0L) remove(k) else putLong(k, v) }?.apply()
+    }
+
+    /** 다른 출처로 바꾸기 */
+    fun choose(t: Track, ly: Lyrics) {
+        val st = states[t.id] as? State.Ready ?: return
+        states[t.id] = st.copy(lyrics = ly)
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** 테스트·외부에서 바꿔 끼울 수 있는 데이터 원천 */
@@ -58,22 +84,38 @@ object LyricsRepo {
         if (!force && (cur is State.Loading || cur is State.Ready || cur is State.NotFound)) return
         states[t.id] = State.Loading
         scope.launch {
-            val st = runCatching { find(t) }.fold({ it?.let { State.Ready(it) } ?: State.NotFound }, { State.Failed(it.message ?: "오류") })
+            val st = runCatching { findAll(t) }.fold({ if (it.isEmpty()) State.NotFound else State.Ready(it.first(), it) }, { State.Failed(it.message ?: "오류") })
             withContext(Dispatchers.Main) { states[t.id] = st }
         }
     }
 
-    /** 실제 탐색 순서 */
-    fun find(t: Track): Lyrics? {
+    /** 가장 알맞은 가사 하나 */
+    fun find(t: Track): Lyrics? = findAll(t).firstOrNull()
+
+    /** 무대·라이브·커버·직캠처럼 원곡과 박자/전주가 다른 영상인지 */
+    fun looksLive(title: String): Boolean =
+        Regex("""(?i)(\blive\b|stage|무대|라이브|직캠|fancam|fan cam|cover|커버|교차편집|concert|콘서트|performance|퍼포먼스|버스킹|busking|\s@\s)""").containsMatchIn(title)
+
+    /**
+     * 고를 수 있는 가사 전부를 좋은 순서로.
+     * 사람이 단 자막(영상과 시간이 정확) → LRCLIB 시간 가사(길이 ±2초, 원곡 영상일 때만) → 자동 자막(영상과 시간 정확)
+     * → LRCLIB 시간 없는 가사 → LRCLIB 원곡 시간 가사(싱크 직접 맞춤용)
+     */
+    fun findAll(t: Track): List<Lyrics> {
         val subs = if (t.isLocalOnly) emptyList() else runCatching { subtitleSource(t.videoId) }.getOrDefault(emptyList())
-        val manual = subs.filter { !it.auto }
-        pickSubtitle(manual)?.let { o -> fromSubtitle(o, auto = false)?.let { return it } }
-
-        val lrc = runCatching { lrclib(t) }.getOrNull()
-        if (lrc != null && lrc.synced) return lrc
-
-        pickSubtitle(subs.filter { it.auto })?.let { o -> fromSubtitle(o, auto = true)?.let { return it } }
-        return lrc
+        val manual = pickSubtitle(subs.filter { !it.auto })?.let { runCatching { fromSubtitle(it, auto = false) }.getOrNull() }
+        val auto = pickSubtitle(subs.filter { it.auto })?.let { runCatching { fromSubtitle(it, auto = true) }.getOrNull() }
+        val lrc = runCatching { lrclibAll(t) }.getOrDefault(emptyList())
+        val strict = lrc.firstOrNull { it.synced && it.note?.startsWith("원곡 시간") != true }
+        val rest = lrc.filter { it !== strict }
+        val live = looksLive(t.title)
+        val out = ArrayList<Lyrics>()
+        manual?.let(out::add)
+        if (strict != null && !live) out += strict
+        auto?.let(out::add)
+        if (strict != null && live) out += strict
+        out += rest
+        return out.distinctBy { it.label + it.lines.size }
     }
 
     fun pickSubtitle(opts: List<SubtitleOption>): SubtitleOption? =
@@ -90,10 +132,10 @@ object LyricsRepo {
     // ───── LRCLIB ─────
     data class LrcCandidate(val track: String, val artist: String, val durationSec: Double?, val synced: String?, val plain: String?)
 
-    private fun lrclib(t: Track): Lyrics? {
+    private fun lrclibAll(t: Track): List<Lyrics> {
         val q = cleanQuery(t.title, t.channel)
-        if (q.isBlank()) return null
-        val body = httpGet("https://lrclib.net/api/search?q=" + URLEncoder.encode(q, "UTF-8")) ?: return null
+        if (q.isBlank()) return emptyList()
+        val body = httpGet("https://lrclib.net/api/search?q=" + URLEncoder.encode(q, "UTF-8")) ?: return emptyList()
         val arr = org.json.JSONArray(body)
         val cands = (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
@@ -102,22 +144,35 @@ object LyricsRepo {
                 o.optString("syncedLyrics").takeIf { it.isNotBlank() && it != "null" },
                 o.optString("plainLyrics").takeIf { it.isNotBlank() && it != "null" })
         }
-        return pickLrclib(cands, t.duration)
+        return lrclibOptions(cands, t.duration)
     }
 
-    /** 곡 길이가 ±4초 안이면 시간 가사, 아니면 일반 가사(커버는 박자가 달라 시간이 안 맞음) */
-    fun pickLrclib(cands: List<LrcCandidate>, durationSec: Long): Lyrics? {
-        if (cands.isEmpty()) return null
-        if (durationSec > 0) {
-            cands.filter { it.synced != null && it.durationSec != null && abs(it.durationSec - durationSec) <= 4.0 }
-                .minByOrNull { abs(it.durationSec!! - durationSec) }
-                ?.let { c -> parseLrc(c.synced!!).takeIf { it.isNotEmpty() }?.let { return Lyrics(it, true, "LRCLIB", "${c.artist} - ${c.track}") } }
+    /** 첫 번째 LRCLIB 가사(테스트·호환용) */
+    fun pickLrclib(cands: List<LrcCandidate>, durationSec: Long): Lyrics? = lrclibOptions(cands, durationSec).firstOrNull()
+
+    /**
+     * LRCLIB 후보 → 가사 목록.
+     * 곡 길이가 ±2초 안이면 시간 가사(그대로 맞음). 아니면 시간 없는 가사를 먼저 주고,
+     * '원곡 시간' 가사도 함께 준다(사용자가 싱크를 직접 맞춰 쓸 수 있게).
+     */
+    fun lrclibOptions(cands: List<LrcCandidate>, durationSec: Long): List<Lyrics> {
+        if (cands.isEmpty()) return emptyList()
+        val out = ArrayList<Lyrics>()
+        val byDur = cands.filter { it.synced != null }.sortedBy { c -> if (durationSec > 0 && c.durationSec != null) abs(c.durationSec - durationSec) else 9e9 }
+        val exact = byDur.firstOrNull { durationSec > 0 && it.durationSec != null && abs(it.durationSec - durationSec) <= 2.0 }
+        exact?.let { c -> parseLrc(c.synced!!).takeIf { it.isNotEmpty() }?.let { out += Lyrics(it, true, "LRCLIB", "${c.artist} - ${c.track}") } }
+        if (exact == null) {
+            val c = cands.firstOrNull { it.plain != null || it.synced != null }
+            if (c != null) {
+                val lines = c.plain?.lines()?.map { LyricLine(null, it.trim()) }
+                    ?: parseLrc(c.synced!!).map { LyricLine(null, it.text) }
+                out += Lyrics(lines, synced = false, source = "LRCLIB",
+                    note = "${c.artist} - ${c.track} · 원곡 가사(재생 시간과 맞지 않아 직접 스크롤)")
+            }
+            byDur.firstOrNull()?.let { c -> parseLrc(c.synced!!).takeIf { it.isNotEmpty() }?.let {
+                out += Lyrics(it, true, "LRCLIB", "원곡 시간 — ${c.artist} - ${c.track} · 싱크 조절로 맞춰 쓰세요") } }
         }
-        val c = cands.firstOrNull { it.plain != null || it.synced != null } ?: return null
-        val lines = c.plain?.lines()?.map { LyricLine(null, it.trim()) }
-            ?: parseLrc(c.synced!!).map { LyricLine(null, it.text) }
-        return Lyrics(lines, synced = false, source = "LRCLIB",
-            note = "${c.artist} - ${c.track} · 원곡 가사(재생 시간과 맞지 않아 직접 스크롤)")
+        return out
     }
 
     /** "[COVER] 존박이 부르는 아이유 '밤편지' 커버🌙" → "존박이 부르는 아이유 밤편지" 처럼 검색어 정리 */

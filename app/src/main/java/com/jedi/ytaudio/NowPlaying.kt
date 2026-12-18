@@ -5,6 +5,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -86,12 +87,17 @@ fun NowPlayingScreen(s: AppState, onClose: () -> Unit) {
     }
     LaunchedEffect(t.id) { LyricsRepo.load(t) }
 
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+    // 별도 대화창이 아니라 앱 화면 위에 덮는다: 갤럭시 제스처 바·상태 바 여백(인셋)을 앱과 똑같이 받아
+    // 아래 버튼이 내비게이션 바에 가려지지 않는다.
+    androidx.activity.compose.BackHandler(onBack = onClose)
+    run {
         val top = (tint ?: K.accent).copy(alpha = if (K.light) 0.35f else 0.55f).compositeOver(K.bg)
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(top, K.bg, K.bg))).testTag("nowPlaying")) {
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(top, K.bg, K.bg)))
+            .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } } // 아래 화면으로 터치가 새지 않게
+            .testTag("nowPlaying")) {
           // 대화창 안은 테마 글자색이 안 넘어오므로 스킨 글자색을 직접 지정
           androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides K.text) {
-            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp).widthIn(max = 640.dp).align(Alignment.TopCenter)) {
+            Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 20.dp).padding(bottom = 8.dp).widthIn(max = 640.dp).align(Alignment.TopCenter)) {
                 // 위 줄
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose) { Icon(Icons.Filled.KeyboardArrowDown, "닫기", Modifier.size(30.dp)) }
@@ -181,7 +187,7 @@ private fun LyricsPage(s: AppState, t: Track) {
                 Spacer(Modifier.width(8.dp)); Text("가사를 찾는 중…", color = K.sub)
             }
         }
-        is LyricsRepo.State.Ready -> LyricsList(s, st.lyrics)
+        is LyricsRepo.State.Ready -> LyricsList(s, t, st)
         else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (st is LyricsRepo.State.Failed) "가사를 불러오지 못했습니다" else "이 곡의 가사를 찾지 못했습니다", color = K.sub)
             Spacer(Modifier.height(8.dp))
@@ -190,10 +196,14 @@ private fun LyricsPage(s: AppState, t: Track) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LyricsList(s: AppState, ly: Lyrics) {
+private fun LyricsList(s: AppState, t: Track, st: LyricsRepo.State.Ready) {
+    val ly = st.lyrics
+    val ctx = LocalContext.current
     val list = rememberLazyListState()
-    val cur = ly.indexAt(s.position + 250)
+    val offset = LyricsRepo.offsetOf(t, ly)
+    val cur = ly.indexAt(s.position + 250 - offset)
     var userAt by remember { mutableLongStateOf(0L) }       // 마지막으로 손으로 스크롤한 시각
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val follow = ly.synced && now - userAt > 3500
@@ -205,40 +215,85 @@ private fun LyricsList(s: AppState, ly: Lyrics) {
             }
         }
     }
-    LaunchedEffect(cur, follow) {
+    LaunchedEffect(cur, follow, ly) {
         now = System.currentTimeMillis()
         if (follow && cur >= 0) {
             val vh = list.layoutInfo.viewportSize.height
-            list.animateScrollToItem(cur + 1, scrollOffset = -(vh / 3))
+            list.animateScrollToItem(cur, scrollOffset = -(vh / 3))
         }
     }
     LaunchedEffect(userAt) { if (userAt > 0) { delay(3600); now = System.currentTimeMillis() } }
 
-    Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize().nestedScroll(nested).testTag("lyricsList"), state = list,
-            contentPadding = PaddingValues(vertical = 24.dp)) {
-            item {
-                Text(listOfNotNull(ly.source, ly.note).joinToString(" · "), color = K.sub, fontSize = 11.sp,
-                    modifier = Modifier.padding(bottom = 12.dp))
+    Column(Modifier.fillMaxSize()) {
+        LyricsHeader(s, t, st, offset)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(Modifier.fillMaxSize().nestedScroll(nested).testTag("lyricsList"), state = list,
+                contentPadding = PaddingValues(vertical = 16.dp)) {
+                itemsIndexed(ly.lines) { i, line ->
+                    val active = i == cur
+                    val past = ly.synced && cur >= 0 && i < cur
+                    Text(
+                        line.text.ifEmpty { " " },
+                        color = when { active -> K.accent; past -> K.sub; ly.synced -> K.text.copy(alpha = 0.75f); else -> K.text },
+                        fontSize = if (active) 22.sp else 18.sp, lineHeight = if (active) 30.sp else 26.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                            .testTag(if (active) "lyric_current" else "lyric_$i")
+                            .combinedClickable(
+                                enabled = line.timeMs != null,
+                                onClick = { s.seek((line.timeMs!! + offset).coerceAtLeast(0)); userAt = 0; now = System.currentTimeMillis() },
+                                onLongClick = {
+                                    // 길게 누르면: 지금 들리는 부분이 이 줄이 되도록 싱크를 맞춘다
+                                    LyricsRepo.setOffset(t, ly, s.position - line.timeMs!!)
+                                    userAt = 0; now = System.currentTimeMillis()
+                                    android.widget.Toast.makeText(ctx, "이 줄에 맞춰 가사 싱크를 조정했어요", android.widget.Toast.LENGTH_SHORT).show()
+                                },
+                            )
+                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                    )
+                }
             }
-            itemsIndexed(ly.lines) { i, line ->
-                val active = i == cur
-                val past = ly.synced && cur >= 0 && i < cur
-                Text(
-                    line.text.ifEmpty { " " },
-                    color = when { active -> K.accent; past -> K.sub; ly.synced -> K.text.copy(alpha = 0.75f); else -> K.text },
-                    fontSize = if (active) 22.sp else 18.sp, lineHeight = if (active) 30.sp else 26.sp,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                        .testTag(if (active) "lyric_current" else "lyric_$i")
-                        .clickable(enabled = line.timeMs != null) { s.seek(line.timeMs!!); userAt = 0; now = System.currentTimeMillis() }
-                        .padding(vertical = 6.dp, horizontal = 4.dp),
-                )
+            if (ly.synced && !follow) {
+                SuggestionChip(onClick = { userAt = 0; now = System.currentTimeMillis() }, label = { Text("현재 가사로") },
+                    modifier = Modifier.align(Alignment.BottomCenter).testTag("lyricsFollow"))
             }
         }
-        if (ly.synced && !follow) {
-            SuggestionChip(onClick = { userAt = 0; now = System.currentTimeMillis() }, label = { Text("현재 가사로") },
-                modifier = Modifier.align(Alignment.BottomCenter).testTag("lyricsFollow"))
+    }
+}
+
+/** 가사 위 줄: 출처 고르기 + 싱크(빠르게/느리게) */
+@Composable
+private fun LyricsHeader(s: AppState, t: Track, st: LyricsRepo.State.Ready, offset: Long) {
+    val ly = st.lyrics
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            var open by remember { mutableStateOf(false) }
+            Box(Modifier.weight(1f)) {
+                AssistChip(onClick = { open = true }, label = { Text(ly.label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp) },
+                    trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(18.dp)) },
+                    modifier = Modifier.testTag("lyricsSource"))
+                DropdownMenu(open, { open = false }) {
+                    st.all.forEachIndexed { i, o ->
+                        DropdownMenuItem(text = { Text(o.label + if (o == ly) "  ✓" else "") }, modifier = Modifier.testTag("lysrc_$i"),
+                            onClick = { open = false; LyricsRepo.choose(t, o) })
+                    }
+                    DropdownMenuItem(text = { Text("다시 찾기") }, modifier = Modifier.testTag("lysrc_reload"),
+                        onClick = { open = false; LyricsRepo.load(t, force = true) })
+                }
+            }
+            if (ly.synced) {
+                // 가사가 노래보다 먼저 나오면 '늦게', 늦게 나오면 '빠르게'
+                TextButton(onClick = { LyricsRepo.setOffset(t, ly, offset - 500) }, modifier = Modifier.testTag("syncEarlier"),
+                    contentPadding = PaddingValues(horizontal = 8.dp)) { Text("빠르게", fontSize = 12.sp) }
+                Text(if (offset == 0L) "싱크 0초" else "%+.1f초".format(offset / 1000.0), color = if (offset == 0L) K.sub else K.accent,
+                    fontSize = 12.sp, modifier = Modifier.testTag("syncLabel").clickable { LyricsRepo.setOffset(t, ly, 0) }.padding(4.dp))
+                TextButton(onClick = { LyricsRepo.setOffset(t, ly, offset + 500) }, modifier = Modifier.testTag("syncLater"),
+                    contentPadding = PaddingValues(horizontal = 8.dp)) { Text("느리게", fontSize = 12.sp) }
+            }
+        }
+        val hint = if (ly.synced) "가사가 노래와 어긋나면 지금 부르는 줄을 길게 누르세요 · 싱크 숫자를 누르면 원래대로" else null
+        listOfNotNull(ly.note, hint).forEach {
+            Text(it, color = K.sub, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp))
         }
     }
 }

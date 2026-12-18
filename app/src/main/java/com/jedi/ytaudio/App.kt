@@ -14,6 +14,7 @@ class App : Application() {
         AudioFx.init(this)
         AudioLang.init(this)
         Skins.init(this)
+        LyricsRepo.init(this)
     }
 }
 
