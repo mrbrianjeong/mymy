@@ -15,6 +15,7 @@ class App : Application() {
         AudioLang.init(this)
         Skins.init(this)
         LyricsRepo.init(this)
+        Feeds.init(this)
     }
 }
 

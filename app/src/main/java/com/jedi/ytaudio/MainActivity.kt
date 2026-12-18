@@ -69,6 +69,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         state = AppState(lifecycleScope, snackbar)
+        if (savedInstanceState == null) state.home.start() // 처음 화면: 홈에 등록한 목록
         val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             state.audioPermission = hasAudioPermission(this)
             Downloads.rescan()
@@ -159,7 +160,11 @@ class AppState(private val scope: CoroutineScope, private val snackbar: Snackbar
     var results by mutableStateOf(listOf<Track>())
     var resultsTitle by mutableStateOf("")
     var message by mutableStateOf<String?>("커버곡이나 노래를 검색해 보세요.\n유튜브 앱에서 '공유 → MyMy'를 눌러도 됩니다.")
-    var tab by mutableIntStateOf(0)
+    /** 홈 목록이 있으면 홈부터 */
+    var tab by mutableIntStateOf(if (Feeds.list.isEmpty()) Tabs.SEARCH else Tabs.HOME)
+    val home = HomeState(scope, this)
+    /** 지금 검색 결과가 어디서 왔나(검색어 또는 채널·재생목록 링크) → '홈에 추가' */
+    var resultsSource by mutableStateOf<String?>(null)
 
     var queue by mutableStateOf(listOf<Track>())
     var index by mutableIntStateOf(-1)
@@ -238,11 +243,15 @@ class AppState(private val scope: CoroutineScope, private val snackbar: Snackbar
         if (q.isEmpty()) return
         val gen = ++searchGen
         tab = 0; loading = true; message = null; results = emptyList(); setPaging(null)
+        val feed = Feeds.parse(q)
+        resultsSource = if (feed != null) q else null
         scope.launch {
             runCatching {
                 withContext(io) {
                     val url = YouTube.findUrl(q)
-                    if (url != null) resolver(url).let { (t, l) -> Triple(t, l, null) }
+                    // 채널 링크: 그 채널의 최신 곡(홈에 추가 가능)
+                    if (feed != null && feed.kind == FeedSource.Kind.CHANNEL) Feeds.loader(feed).let { p -> Triple(p.title, p.tracks, p.more) }
+                    else if (url != null) resolver(url).let { (t, l) -> Triple(t, l, null) }
                     else searcher(q).let { p -> Triple(q, p.tracks.distinctBy { it.id }, p.more) }
                 }
             }.onSuccess { (title, list, more) ->
@@ -275,6 +284,8 @@ class AppState(private val scope: CoroutineScope, private val snackbar: Snackbar
 
     fun onShared(text: String) {
         val url = YouTube.findUrl(text) ?: return toast("유튜브 링크가 아닙니다")
+        // 채널 링크를 공유하면 홈 목록에 추가
+        if (FeedSource.classify(url)?.first == FeedSource.Kind.CHANNEL) { home.add(url); return }
         if (controller == null) { pendingShare = text; return }
         toast("불러오는 중…")
         scope.launch {
@@ -283,7 +294,7 @@ class AppState(private val scope: CoroutineScope, private val snackbar: Snackbar
                     when {
                         list.isEmpty() -> toast("곡이 없습니다")
                         list.size == 1 -> playNow(list[0])
-                        else -> { searchGen++; setPaging(null); results = list; resultsTitle = title; tab = 0; setQueue(list, 0) }
+                        else -> { searchGen++; setPaging(null); results = list; resultsTitle = title; tab = 0; resultsSource = url; setQueue(list, 0) }
                     }
                 }.onFailure { toast("실패: ${it.message}") }
         }
@@ -432,13 +443,14 @@ fun AppScreen(s: AppState, snackbar: SnackbarHostState) {
         Column(Modifier.padding(pad).fillMaxSize()) {
             SearchBox(s)
             // 짧은 이름의 고정 탭: 작은 화면·큰 글씨에서도 네 개가 모두 보이게(곡 수는 각 화면 위에 표시)
-            TabRow(selectedTabIndex = s.tab, containerColor = Bg, contentColor = Accent) {
-                TAB_TITLES.forEachIndexed { i, t ->
+            TabRow(selectedTabIndex = Tabs.ORDER.indexOf(s.tab).coerceAtLeast(0), containerColor = Bg, contentColor = Accent) {
+                Tabs.ORDER.forEach { i ->
                     Tab(selected = s.tab == i, onClick = { s.tab = i }, modifier = Modifier.testTag("tab$i"),
-                        text = { Text(t, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) })
+                        text = { Text(Tabs.title(i), fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) })
                 }
             }
             when (s.tab) {
+                Tabs.HOME -> HomeView(s)
                 0 -> ResultsView(s)
                 1 -> QueueView(s)
                 2 -> ListsView(s)
@@ -478,7 +490,7 @@ fun SearchBox(s: AppState) {
     }
 }
 
-val TAB_TITLES = listOf("검색", "대기열", "목록", "저장됨")
+val TAB_TITLES = Tabs.ORDER.map { Tabs.title(it) }
 
 /** 화면 위 정보 줄 + 버튼들(폭이 모자라면 다음 줄로 넘어감) */
 @OptIn(ExperimentalLayoutApi::class)
@@ -555,6 +567,7 @@ fun ResultsList(s: AppState) {
                     Chip("대기열에 추가") { s.enqueue(s.results) }
                     Chip("재생목록에 추가") { s.askAdd(s.results) }
                     Chip("모두 저장") { s.download(s.results) }
+                    s.resultsSource?.let { src -> if (Feeds.parse(src) != null) Chip("홈에 추가") { s.home.add(src) } }
                 }
             }
             itemsIndexed(s.results, key = { i, t -> "$i-${t.id}" }) { _, t ->
