@@ -97,6 +97,7 @@ dependencies {
 
     robolectricRuntime("org.robolectric:android-all-instrumented:15-robolectric-12650502-i7")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // 일반 JVM 테스트에서 org.json 실제 구현
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test:core:1.6.1")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")

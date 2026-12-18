@@ -22,7 +22,8 @@ data class Skin(
     val player get() = panel.copy(alpha = 1f)
     val highlight get() = accent.copy(alpha = if (light) 0.14f else 0.16f).compositeOver(bg)
     val selected get() = accent.copy(alpha = if (light) 0.18f else 0.24f).compositeOver(panel)
-    val onAccent get() = if (accent.luminance() > 0.55f) Color(0xFF111111) else Color.White
+    /** 강조색 버튼 위 글씨: 흰색/검정 중 더 잘 읽히는 쪽 */
+    val onAccent get() = if (Skins.contrast(Color.White, accent) >= Skins.contrast(Color(0xFF111111), accent)) Color.White else Color(0xFF111111)
 }
 
 object Skins {

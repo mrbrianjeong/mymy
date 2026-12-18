@@ -144,8 +144,9 @@ class NowPlayingTest {
     @Test fun sleepTimer_minutes_and_endOfTrack() {
         open()
         compose.onNodeWithTag("sleepChip").performClick(); settle()
+        compose.onNodeWithTag("sleep_15").assertExists()
         compose.onNodeWithTag("sleep_15").tapMenuItem(); settle()
-        assertTrue(SleepTimer.endAt > 0)
+        assertTrue("타이머 설정됨: endAt=${SleepTimer.endAt} active=${SleepTimer.active} clock=${SleepTimer.clock()}", SleepTimer.endAt > 0)
         assertTrue("남은 시간 표시: ${SleepTimer.label()}", SleepTimer.label().startsWith("14:") || SleepTimer.label() == "15:00")
         compose.onNodeWithTag("sleepChip").performClick(); settle()
         compose.onNodeWithTag("sleep_eot").tapMenuItem(); settle()
