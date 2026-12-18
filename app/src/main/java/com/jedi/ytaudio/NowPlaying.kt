@@ -89,11 +89,13 @@ fun NowPlayingScreen(s: AppState, onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val top = (tint ?: K.accent).copy(alpha = if (K.light) 0.35f else 0.55f).compositeOver(K.bg)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(top, K.bg, K.bg))).testTag("nowPlaying")) {
+          // 대화창 안은 테마 글자색이 안 넘어오므로 스킨 글자색을 직접 지정
+          androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides K.text) {
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp).widthIn(max = 640.dp).align(Alignment.TopCenter)) {
                 // 위 줄
                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onClose) { Icon(Icons.Filled.KeyboardArrowDown, "닫기", Modifier.size(30.dp)) }
-                    Text("지금 재생 중", Modifier.weight(1f), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text("지금 재생 중", Modifier.weight(1f), color = K.text, textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                     TrackMenu(t, s, queueOps = false, extra = listOf(
                         MenuAction("음향 효과", Icons.Filled.GraphicEq) { s.showEq = true },
                     ))
@@ -113,6 +115,7 @@ fun NowPlayingScreen(s: AppState, onClose: () -> Unit) {
                 }
                 Controls(s)
             }
+          }
         }
     }
 }
@@ -152,7 +155,7 @@ private fun AlbumPage(s: AppState, t: Track) {
         Spacer(Modifier.height(20.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(t.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                Text(t.title, color = K.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                     modifier = Modifier.basicMarquee().testTag("npTitle"))
                 Text(t.channel, color = K.sub, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (!Downloads.isSaved(t.id)) LanguageChip(t.videoId)

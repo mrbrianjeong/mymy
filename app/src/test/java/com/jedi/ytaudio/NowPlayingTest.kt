@@ -216,7 +216,7 @@ class NowPlayingTest {
         captureScreenRoboImage("$out/73_now_playing_light.png")
         compose.onNodeWithContentDescription("닫기").performClick(); settle()
         captureScreenRoboImage("$out/74_main_light.png")
-        compose.runOnIdle { Skins.select(Skins.ALL.first { it.name == "미드나잇 블루" }) }
+        compose.runOnIdle { Skins.select(Skins.ALL.first { it.name == "미드나잇" }) }
         settle()
         captureScreenRoboImage("$out/75_main_blue.png")
     }

@@ -105,6 +105,6 @@ Language: ko
             assertNotNull(k.onAccent)
         }
         // 밝은 강조색(그린) 위에는 어두운 글씨
-        assertEquals(Color(0xFF111111), Skins.ALL.first { it.name == "포레스트 그린" }.onAccent)
+        assertEquals(Color(0xFF111111), Skins.ALL.first { it.name == "포레스트" }.onAccent)
     }
 }
