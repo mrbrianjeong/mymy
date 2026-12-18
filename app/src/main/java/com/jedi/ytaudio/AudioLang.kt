@@ -97,8 +97,11 @@ object AudioLang {
     fun publish(videoId: String, options: List<AudioOption>, picked: AudioOption) {
         val c = choicesOf(options)
         if (c.size <= 1) return
-        val post = { choices[videoId] = c; picked.trackId?.let { chosen[videoId] = it } }
-        if (Looper.myLooper() == Looper.getMainLooper()) post() else Handler(Looper.getMainLooper()).post(post)
+        val post = Runnable {
+            choices[videoId] = c
+            picked.trackId?.let { chosen[videoId] = it }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) post.run() else Handler(Looper.getMainLooper()).post(post)
     }
 
     /** 곡별 언어 변경 → 재생 중이면 같은 위치에서 다시 불러온다 */
