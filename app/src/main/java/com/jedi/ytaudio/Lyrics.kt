@@ -74,6 +74,11 @@ object LyricsRepo {
 
     /** 테스트·외부에서 바꿔 끼울 수 있는 데이터 원천 */
     var subtitleSource: (String) -> List<SubtitleOption> = { YouTube.subtitles(it) }
+    /** 유튜브 앱 방식(InnerTube)으로 받은 자막 목록 — 위 목록의 주소가 비어 있을 때 대신 */
+    var captionSource: (String) -> List<SubtitleOption> = { id -> YtCaptions.tracks(id).map { SubtitleOption(it.lang, it.auto, it.url) } }
+    var captionDownload: (String) -> String? = { YtCaptions.download(it) }
+    /** 곡별 '어떻게 찾았나' 설명(가사 없을 때 이유 보여주기) */
+    val diag = mutableStateMapOf<String, String>()
     var httpGet: (String) -> String? = { url ->
         HttpDownloader.client.newCall(okhttp3.Request.Builder().url(url).header("User-Agent", "MyMy/1.0 (https://github.com/mrbrianjeong/mymy)").build())
             .execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
@@ -102,9 +107,28 @@ object LyricsRepo {
      * → LRCLIB 시간 없는 가사 → LRCLIB 원곡 시간 가사(싱크 직접 맞춤용)
      */
     fun findAll(t: Track): List<Lyrics> {
-        val subs = if (t.isLocalOnly) emptyList() else runCatching { subtitleSource(t.videoId) }.getOrDefault(emptyList())
-        val manual = pickSubtitle(subs.filter { !it.auto })?.let { runCatching { fromSubtitle(it, auto = false) }.getOrNull() }
-        val auto = pickSubtitle(subs.filter { it.auto })?.let { runCatching { fromSubtitle(it, auto = true) }.getOrNull() }
+        val notes = ArrayList<String>()
+        val subsR = if (t.isLocalOnly) Result.success(emptyList()) else runCatching { subtitleSource(t.videoId) }
+        val subs = subsR.getOrDefault(emptyList())
+        notes += "기본 자막 목록 " + (subsR.exceptionOrNull()?.let { "실패(${it.javaClass.simpleName})" } ?: "${subs.size}개" + langs(subs))
+        // 앱 방식 자막 목록은 필요할 때 한 번만
+        val app by lazy {
+            if (t.isLocalOnly) emptyList() else runCatching { captionSource(t.videoId) }.getOrDefault(emptyList())
+                .also { notes += "앱 방식 자막 목록 ${it.size}개" + langs(it) + (YtCaptions.lastNote.takeIf { n -> n.isNotBlank() }?.let { n -> " [$n]" } ?: "") }
+        }
+        fun get(auto: Boolean): Lyrics? {
+            pickSubtitle(subs.filter { it.auto == auto })?.let { o ->
+                runCatching { fromSubtitle(o, auto, httpGet) }.getOrNull()?.let { return it }
+                notes += (if (auto) "자동" else "CC") + " 자막(${o.lang}) 내용 비어 있음 → 앱 방식으로 다시"
+            }
+            pickSubtitle(app.filter { it.auto == auto })?.let { o ->
+                runCatching { fromSubtitle(o, auto, captionDownload) }.getOrNull()?.let { return it }
+                notes += (if (auto) "자동" else "CC") + " 자막(${o.lang}) 앱 방식도 실패"
+            }
+            return null
+        }
+        val manual = get(false)
+        val auto = get(true)
         val lrc = runCatching { lrclibAll(t) }.getOrDefault(emptyList())
         val strict = lrc.firstOrNull { it.synced && it.note?.startsWith("원곡 시간") != true }
         val rest = lrc.filter { it !== strict }
@@ -115,15 +139,26 @@ object LyricsRepo {
         auto?.let(out::add)
         if (strict != null && live) out += strict
         out += rest
+        notes += "LRCLIB ${lrc.size}개"
+        diag[t.id] = notes.joinToString(" · ")
         return out.distinctBy { it.label + it.lines.size }
     }
 
     fun pickSubtitle(opts: List<SubtitleOption>): SubtitleOption? =
         opts.firstOrNull { it.lang.startsWith("ko") } ?: opts.firstOrNull()
 
-    private fun fromSubtitle(o: SubtitleOption, auto: Boolean): Lyrics? {
-        val body = httpGet(o.url) ?: return null
-        val lines = parseVtt(body)
+    private fun langs(l: List<SubtitleOption>) = if (l.isEmpty()) "" else l.joinToString(",", "(", ")") { it.lang + if (it.auto) "-자동" else "" }
+
+    /** 자막 본문(VTT 또는 유튜브 XML) → 가사 줄 */
+    fun parseCaptions(body: String): List<LyricLine> =
+        if ("-->" in body) parseVtt(body)
+        else YtCaptions.parseTimedText(body).map { LyricLine(it.first, it.second) }
+            .fold(ArrayList<LyricLine>()) { acc, l -> if (acc.lastOrNull()?.text != l.text) acc += l; acc }
+            .filter { !it.text.matches(Regex("""^\[(음악|Music|박수|Applause)]$""")) }
+
+    private fun fromSubtitle(o: SubtitleOption, auto: Boolean, fetch: (String) -> String?): Lyrics? {
+        val body = fetch(o.url) ?: return null
+        val lines = parseCaptions(body)
         if (lines.size < 3) return null
         return Lyrics(lines, synced = true, source = if (auto) "유튜브 자동 자막" else "유튜브 자막",
             note = if (auto) "자동 생성 자막이라 가사와 다를 수 있습니다" else null)

@@ -93,11 +93,50 @@ Language: ko
         val vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n하나\n\n00:00:02.000 --> 00:00:03.000\n둘\n\n00:00:03.000 --> 00:00:04.000\n셋\n"
         val lrcJson = """[{"trackName":"LOVE ATTACK","artistName":"RESCENE","duration":213,"syncedLyrics":"[00:01.00]a\n[00:02.00]b","plainLyrics":"a\nb"}]"""
         LyricsRepo.httpGet = { url -> if ("lrclib" in url) lrcJson else vtt }
+        LyricsRepo.captionSource = { emptyList() }
         LyricsRepo.subtitleSource = { listOf(SubtitleOption("ko", true, "u-auto")) }
+        LyricsRepo.captionSource = { emptyList() }
         val live = LyricsRepo.findAll(Track("abcdefghijk", "RESCENE 'LOVE ATTACK' Stage", "STARNEWS", 213))
         assertEquals(listOf("유튜브 자동 자막", "LRCLIB"), live.map { it.source })
         val mv = LyricsRepo.findAll(Track("abcdefghijk", "RESCENE 'LOVE ATTACK' MV", "RESCENE", 213))
         assertEquals(listOf("LRCLIB", "유튜브 자동 자막"), mv.map { it.source })
+    }
+
+    /** 기본 자막 주소가 빈 내용을 주면(PO 토큰 요구) 유튜브 앱 방식 자막으로 다시 받는다 */
+    @Test fun find_ccSubtitle_fallsBackToAppClient_whenBodyEmpty() {
+        val xml = """<?xml version="1.0" encoding="utf-8" ?><transcript><text start="1.5" dur="2">이런 밤이면</text><text start="4.25" dur="2">편지를 써요 &amp;amp; 노래</text><text start="7" dur="1">[음악]</text><text start="8" dur="2">끝</text></transcript>"""
+        LyricsRepo.subtitleSource = { listOf(SubtitleOption("ko", false, "np-ko")) }
+        LyricsRepo.httpGet = { url -> if ("lrclib" in url) "[]" else "" }   // 빈 200 응답
+        LyricsRepo.captionSource = { listOf(SubtitleOption("ko", false, "app-ko"), SubtitleOption("ko", true, "app-auto")) }
+        LyricsRepo.captionDownload = { url -> if (url == "app-ko") xml else null }
+        val t = Track("abcdefghijk", "RESCENE 'LOVE ATTACK' Stage", "STARNEWS", 213)
+        val ly = LyricsRepo.find(t)!!
+        assertEquals("유튜브 자막", ly.source)
+        assertEquals(listOf(LyricLine(1500, "이런 밤이면"), LyricLine(4250, "편지를 써요 & 노래"), LyricLine(8000, "끝")), ly.lines)
+        assertTrue(LyricsRepo.diag[t.id]!!.contains("앱 방식"))
+    }
+
+    @Test fun ytCaptions_parsePlayerResponse_and_srv3() {
+        val json = """{"playabilityStatus":{"status":"OK"},"captions":{"playerCaptionsTracklistRenderer":{"captionTracks":[
+            {"baseUrl":"https://www.youtube.com/api/timedtext?v=x&lang=ko","name":{"runs":[{"text":"한국어"}]},"languageCode":"ko"},
+            {"baseUrl":"https://www.youtube.com/api/timedtext?v=x&lang=en&kind=asr","name":{"simpleText":"영어 (자동 생성됨)"},"languageCode":"en","kind":"asr"}]}}}"""
+        val (tr, st) = YtCaptions.parseTracks(json)
+        assertEquals("OK", st)
+        assertEquals(listOf("ko" to false, "en" to true), tr.map { it.lang to it.auto })
+        assertEquals("한국어", tr[0].name)
+        assertEquals("LOGIN_REQUIRED", YtCaptions.parseTracks("""{"playabilityStatus":{"status":"LOGIN_REQUIRED"}}""").second)
+        val srv3 = """<timedtext format="3"><body><p t="1200" d="900"><s>Hello</s><s t="300"> world</s></p><p t="2500" d="10">
+</p><p t="3000" d="900">it&#39;s me</p></body></timedtext>"""
+        assertEquals(listOf(1200L to "Hello world", 3000L to "it's me"), YtCaptions.parseTimedText(srv3))
+    }
+
+    @Test fun ytCaptions_download_triesVttThenXml() {
+        val asked = ArrayList<String>()
+        YtCaptions.get = { u, _ -> asked += u; if (u.endsWith("fmt=vtt")) "" else "<transcript><text start=\"1\">a</text></transcript>" }
+        val b = YtCaptions.download("https://www.youtube.com/api/timedtext?v=x&lang=ko&fmt=srv3")!!
+        assertTrue(b.contains("<text"))
+        assertEquals("https://www.youtube.com/api/timedtext?v=x&lang=ko&fmt=vtt", asked[0])
+        assertEquals("https://www.youtube.com/api/timedtext?v=x&lang=ko", asked[1])
     }
 
     @Test fun cleanQuery_removesNoise() {
@@ -112,6 +151,7 @@ Language: ko
         val vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n하나\n\n00:00:02.000 --> 00:00:03.000\n둘\n\n00:00:03.000 --> 00:00:04.000\n셋\n"
         val lrcJson = """[{"trackName":"밤편지","artistName":"아이유","duration":253,"syncedLyrics":"[00:01.00]a\n[00:02.00]b","plainLyrics":"a\nb"}]"""
         LyricsRepo.httpGet = { url -> when { "lrclib" in url -> lrcJson; else -> vtt } }
+        LyricsRepo.captionSource = { emptyList() }
 
         LyricsRepo.subtitleSource = { listOf(SubtitleOption("en", false, "u-en"), SubtitleOption("ko", false, "u-ko"), SubtitleOption("ko", true, "u-auto")) }
         assertEquals("유튜브 자막", LyricsRepo.find(t)!!.source)

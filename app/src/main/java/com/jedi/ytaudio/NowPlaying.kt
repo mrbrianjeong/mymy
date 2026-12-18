@@ -190,6 +190,7 @@ private fun LyricsPage(s: AppState, t: Track) {
         is LyricsRepo.State.Ready -> LyricsList(s, t, st)
         else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (st is LyricsRepo.State.Failed) "가사를 불러오지 못했습니다" else "이 곡의 가사를 찾지 못했습니다", color = K.sub)
+            LyricsRepo.diag[t.id]?.let { Text(it, color = K.sub, fontSize = 11.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(16.dp, 6.dp).testTag("lyricsDiag")) }
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = { LyricsRepo.load(t, force = true) }) { Text("다시 찾기") }
         }
@@ -279,6 +280,7 @@ private fun LyricsHeader(s: AppState, t: Track, st: LyricsRepo.State.Ready, offs
                     }
                     DropdownMenuItem(text = { Text("다시 찾기") }, modifier = Modifier.testTag("lysrc_reload"),
                         onClick = { open = false; LyricsRepo.load(t, force = true) })
+                    LyricsRepo.diag[t.id]?.let { Text(it, color = K.sub, fontSize = 11.sp, modifier = Modifier.widthIn(max = 300.dp).padding(12.dp, 6.dp)) }
                 }
             }
             if (ly.synced) {
