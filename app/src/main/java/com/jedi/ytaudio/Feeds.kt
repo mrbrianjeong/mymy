@@ -38,8 +38,15 @@ object Feeds {
     var clock: () -> Long = { System.currentTimeMillis() }
     var loader: (Feed) -> FeedPage = { f -> defaultLoad(f) }
 
+    /** 노래만 보기: 1분 이하(쇼츠)·10분 넘는 영상(시상식 풀영상, 예능 클립 모음 등)을 숨김 */
+    var songsOnly by androidx.compose.runtime.mutableStateOf(true)
+        private set
+    fun changeSongsOnly(v: Boolean) { songsOnly = v; prefs?.edit()?.putBoolean("songsOnly", v)?.apply() }
+    fun visible(l: List<Track>) = if (!songsOnly) l else l.filter { it.duration == 0L || it.duration in 61..600 }
+
     fun init(c: Context) {
         val p = c.getSharedPreferences("feeds", Context.MODE_PRIVATE); prefs = p
+        songsOnly = p.getBoolean("songsOnly", true)
         list.clear()
         val raw = p.getString("list", null)
         if (raw == null) {

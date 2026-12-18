@@ -9,6 +9,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -172,6 +173,20 @@ class HomeTest {
         compose.onNodeWithText("홈에 추가").performClick(); settle()
         assertEquals("아이유 밤편지 커버", Feeds.list.last().target)
         assertEquals(Tabs.HOME, st.tab)
+    }
+
+    /** 노래만 보기: 쇼츠(1분 이하)·긴 영상(10분 넘음)은 숨기고, 끄면 다 보임 */
+    @Test fun songsOnly_hidesShortsAndLongVideos() {
+        Feeds.loader = { FeedPage("멜론", null, listOf(Track("aaaaaaaaaa1", "노래", "M", 200), Track("aaaaaaaaaa2", "시상식 풀영상", "M", 7376),
+            Track("aaaaaaaaaa3", "쇼츠", "M", 45), Track("aaaaaaaaaa4", "라이브 스트림", "M", 0)), null) }
+        show()
+        compose.onNodeWithText("노래").assertExists()
+        compose.onNodeWithText("시상식 풀영상").assertDoesNotExist()
+        compose.onNodeWithText("쇼츠").assertDoesNotExist()
+        compose.onNodeWithTag("songsOnly").performClick(); settle()
+        compose.onNodeWithText("시상식 풀영상").assertExists()
+        compose.onNodeWithTag("songsOnly").performClick(); settle()
+        assertTrue(Feeds.songsOnly)
     }
 
     @Test fun sharingChannelLink_addsToHome() {

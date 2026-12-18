@@ -253,6 +253,8 @@ private fun FeedChip(title: String, avatar: String?, icon: androidx.compose.ui.g
 @Composable
 private fun HomeList(s: AppState) {
     val h = s.home
+    val shown = Feeds.visible(h.tracks)
+    val hidden = h.tracks.size - shown.size
     val listState = rememberLazyListState()
     LaunchedEffect(listState) {
         snapshotFlow {
@@ -263,15 +265,18 @@ private fun HomeList(s: AppState) {
     }
     LazyColumn(Modifier.fillMaxSize().testTag("homeList"), state = listState, contentPadding = PaddingValues(8.dp)) {
         item {
-            HeaderBar("${h.title} · ${h.tracks.size}곡" + if (h.hasMore) "+" else "") {
-                Chip("전체 재생") { s.setQueue(h.tracks, 0) }
-                Chip("셔플 재생") { s.setQueue(h.tracks.shuffled(), 0) }
-                Chip("대기열에 추가") { s.enqueue(h.tracks) }
-                Chip("재생목록에 추가") { s.askAdd(h.tracks) }
+            HeaderBar("${h.title} · ${shown.size}곡" + (if (h.hasMore) "+" else "") + if (hidden > 0) " (긴 영상·쇼츠 ${hidden}개 숨김)" else "") {
+                Chip("전체 재생") { s.setQueue(shown, 0) }
+                Chip("셔플 재생") { s.setQueue(shown.shuffled(), 0) }
+                Chip("대기열에 추가") { s.enqueue(shown) }
+                Chip("재생목록에 추가") { s.askAdd(shown) }
+                FilterChip(selected = Feeds.songsOnly, onClick = { Feeds.changeSongsOnly(!Feeds.songsOnly) },
+                    label = { Text("노래만", fontSize = 13.sp) }, modifier = Modifier.testTag("songsOnly"),
+                    leadingIcon = if (Feeds.songsOnly) ({ Icon(Icons.Filled.Check, null, Modifier.size(16.dp)) }) else null)
                 Chip("새로 고침") { h.selected?.let { h.open(it, force = true) } }
             }
         }
-        itemsIndexed(h.tracks, key = { i, t -> "$i-${t.id}" }) { _, t ->
+        itemsIndexed(shown, key = { i, t -> "$i-${t.id}" }) { _, t ->
             TrackRow(t, highlight = s.current?.id == t.id, onClick = { s.playNow(t) }) {
                 SmallIcon(Icons.Filled.Add, "대기열에 추가") { s.enqueue(listOf(t)) }
                 val fav = s.isFav(t.id)
@@ -320,7 +325,8 @@ fun AddFeedDialog(s: AppState) {
             @OptIn(ExperimentalLayoutApi::class)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for ((label, link) in listOf("멜론" to "https://youtube.com/@melonofficial", "엠넷" to "https://youtube.com/@playmnet",
-                        "1theK" to "https://youtube.com/@1theK", "KBS Kpop" to "https://youtube.com/@KBSKpop")) {
+                        "1theK" to "https://youtube.com/@1theK",
+                        "한국 인기곡 Top 100" to "https://www.youtube.com/playlist?list=PL4fGSI1pDJn6jXS_Tv_N9B8Z0HTRVJE0m")) {
                     val has = Feeds.parse(link)?.let { f -> Feeds.list.any { it.key == f.key } } == true
                     FilterChip(selected = has, enabled = !has, onClick = { text = link }, label = { Text(label, fontSize = 12.sp) })
                 }
