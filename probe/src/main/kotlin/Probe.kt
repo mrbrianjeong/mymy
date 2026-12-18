@@ -52,9 +52,23 @@ fun captionsProbe() {
     }
 }
 
+fun feedsProbe() {
+    for (link in listOf("https://youtube.com/@melonofficial", "https://youtube.com/@playmnet",
+            "https://www.youtube.com/playlist?list=PL4fGSI1pDJn6jXS_Tv_N9B8Z0HTRVJE0m")) {
+        try {
+            val (k, u) = com.jedi.ytaudio.FeedSource.classify(link)!!
+            val p = com.jedi.ytaudio.FeedSource.load(k, u)
+            println("PROBE feed $k $u: '${p.title}' items=${p.items.size} avatar=${p.avatar != null} more=${p.more != null}")
+            p.items.take(3).forEach { println("PROBE    - ${it.title} | ${it.duration}s") }
+            p.more?.invoke()?.let { println("PROBE    page2 items=${it.items.size}") }
+        } catch (e: Exception) { println("PROBE feed $link FAILED: ${e.javaClass.simpleName}: ${e.message}") }
+    }
+}
+
 fun main() {
     captionsProbe()
     NewPipe.init(D, Localization("ko", "KR"), ContentCountry("KR"))
+    feedsProbe()
     val yt = ServiceList.YouTube
     val search = SearchInfo.getInfo(yt, yt.searchQHFactory.fromQuery("아이유 밤편지 커버", listOf(YoutubeSearchQueryHandlerFactory.VIDEOS), ""))
     val items = search.relatedItems.filterIsInstance<StreamInfoItem>()
