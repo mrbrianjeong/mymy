@@ -63,11 +63,11 @@ object FeedSource {
 
     private fun channelMore(tab: ListLinkHandler, page: Page, dropShorts: Boolean): PageN {
         val r = ChannelTabInfo.getMoreItems(yt, tab, page)
-        return PageN(items(r.items, dropShorts), if (r.hasNextPage()) ({ channelMore(tab, r.nextPage, dropShorts) }) else null)
+        return PageN(items(r.items, dropShorts), r.nextPage?.takeIf { r.hasNextPage() }?.let { p -> { channelMore(tab, p, dropShorts) } })
     }
 
     private fun playlistMore(url: String, page: Page, dropShorts: Boolean): PageN {
         val r = PlaylistInfo.getMoreItems(yt, url, page)
-        return PageN(items(r.items, dropShorts), if (r.hasNextPage()) ({ playlistMore(url, r.nextPage, dropShorts) }) else null)
+        return PageN(items(r.items, dropShorts), r.nextPage?.takeIf { r.hasNextPage() }?.let { p -> { playlistMore(url, p, dropShorts) } })
     }
 }
