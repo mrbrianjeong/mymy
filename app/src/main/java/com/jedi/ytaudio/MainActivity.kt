@@ -11,6 +11,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -443,12 +445,23 @@ fun AppScreen(s: AppState, snackbar: SnackbarHostState) {
         Column(Modifier.padding(pad).fillMaxSize()) {
             SearchBox(s)
             // 짧은 이름의 고정 탭: 작은 화면·큰 글씨에서도 네 개가 모두 보이게(곡 수는 각 화면 위에 표시)
-            TabRow(selectedTabIndex = Tabs.ORDER.indexOf(s.tab).coerceAtLeast(0), containerColor = Bg, contentColor = Accent) {
+            // 탭 5개: 기본 Tab은 좌우 여백(16dp)이 커서 작은 폰·큰 글씨에서 잘리므로 여백을 줄인 탭 줄
+            Row(Modifier.fillMaxWidth().background(Bg).selectableGroup()) {
                 Tabs.ORDER.forEach { i ->
-                    Tab(selected = s.tab == i, onClick = { s.tab = i }, modifier = Modifier.testTag("tab$i"),
-                        text = { Text(Tabs.title(i), fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false) })
+                    val sel = s.tab == i
+                    Column(
+                        Modifier.weight(1f).heightIn(min = 46.dp)
+                            .selectable(selected = sel, onClick = { s.tab = i }, role = androidx.compose.ui.semantics.Role.Tab)
+                            .testTag("tab$i"),
+                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom,
+                    ) {
+                        Text(Tabs.title(i), fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false, fontSize = 14.sp,
+                            color = if (sel) Accent else Sub, modifier = Modifier.padding(horizontal = 2.dp, vertical = 10.dp))
+                        Box(Modifier.fillMaxWidth().height(3.dp).background(if (sel) Accent else Color.Transparent))
+                    }
                 }
             }
+            HorizontalDivider(color = Line)
             when (s.tab) {
                 Tabs.HOME -> HomeView(s)
                 0 -> ResultsView(s)

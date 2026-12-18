@@ -48,7 +48,7 @@ class HomeTest {
     private lateinit var st: AppState
     private val loads = ArrayList<String>()
 
-    private fun songs(prefix: String, n: Int, from: Int = 1) = (from until from + n).map { Track("$prefix%07d".format(it).take(11), "$prefix 노래 $it", prefix.uppercase(), 200L + it) }
+    private fun songs(prefix: String, n: Int, from: Int = 1) = (from until from + n).map { Track(prefix.take(4) + "%07d".format(it), "$prefix 노래 $it", prefix.uppercase(), 200L + it) }
 
     @Before fun setUp() {
         Store.init(ctx); Storage.init(ctx); Skins.init(ctx); Skins.select(Skins.ALL.first())

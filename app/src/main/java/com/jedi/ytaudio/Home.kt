@@ -168,7 +168,9 @@ fun HomeView(s: AppState) {
     val h = s.home
     Column(Modifier.fillMaxSize()) {
         // 등록한 목록 줄
-        LazyRow(Modifier.fillMaxWidth().testTag("feedRow"), contentPadding = PaddingValues(10.dp, 8.dp),
+      // 목록 줄 + 오른쪽 끝에 항상 보이는 '추가' 버튼
+      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        LazyRow(Modifier.weight(1f).testTag("feedRow"), contentPadding = PaddingValues(10.dp, 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (Feeds.list.size >= 2) item {
                 FeedChip("모아보기", null, Icons.Filled.Layers, h.selected == HomeState.ALL, 0, "feed_all", { h.open(HomeState.ALL) }, null)
@@ -196,11 +198,11 @@ fun HomeView(s: AppState) {
                     rename = false; Feeds.rename(f.key, n); if (h.selected == f.key) h.title = n
                 }
             }
-            item {
-                AssistChip(onClick = { h.showAdd = true }, label = { Text("추가") }, leadingIcon = { Icon(Icons.Filled.Add, null, Modifier.size(18.dp)) },
-                    modifier = Modifier.testTag("feedAdd"))
-            }
         }
+        FilledTonalIconButton(onClick = { h.showAdd = true }, modifier = Modifier.padding(end = 8.dp).size(36.dp).testTag("feedAdd")) {
+            Icon(Icons.Filled.Add, "홈에 목록 추가", Modifier.size(20.dp))
+        }
+      }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 Feeds.list.isEmpty() -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center,
