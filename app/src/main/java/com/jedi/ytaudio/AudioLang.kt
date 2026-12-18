@@ -48,7 +48,7 @@ object AudioLang {
         pref = Pref.of(prefs?.getString("pref", null))
     }
 
-    fun setPref(p: Pref) {
+    fun changePref(p: Pref) {
         pref = p
         overrides.clear()
         prefs?.edit()?.putString("pref", p.code)?.apply()

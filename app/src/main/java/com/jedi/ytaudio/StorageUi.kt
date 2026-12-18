@@ -68,7 +68,7 @@ fun LanguagePrefRow() {
         Text("기본으로 들을 언어", fontWeight = FontWeight.SemiBold)
         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AudioLang.Pref.entries.forEach { p ->
-                FilterChip(selected = AudioLang.pref == p, onClick = { AudioLang.setPref(p) },
+                FilterChip(selected = AudioLang.pref == p, onClick = { AudioLang.changePref(p) },
                     label = { Text(p.label) }, modifier = Modifier.testTag("langPref_${p.code}"))
             }
         }

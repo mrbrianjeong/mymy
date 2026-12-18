@@ -45,7 +45,7 @@ class AudioLangTest {
         opt("en.4", "en", "ORIGINAL"), opt("ko.3", "ko", "DUBBED", name = "Korean dubbed-auto"),
     )
 
-    @Before fun setUp() { Store.init(ctx); Storage.init(ctx); AudioLang.init(ctx); AudioLang.setPref(AudioLang.Pref.KOREAN)
+    @Before fun setUp() { Store.init(ctx); Storage.init(ctx); AudioLang.init(ctx); AudioLang.changePref(AudioLang.Pref.KOREAN)
         AudioLang.choices.clear(); AudioLang.chosen.clear(); File("build/screenshots").mkdirs() }
 
     @Test fun defaultKorean_picksKoreanNotEnglishDub() {
