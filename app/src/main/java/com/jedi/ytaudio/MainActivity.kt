@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -53,11 +54,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val Bg = Color(0xFF111317)
-private val Panel = Color(0xFF1A1D23)
-private val Line = Color(0xFF2A2E36)
-private val Sub = Color(0xFF9AA0A6)
-private val Accent = Color(0xFFFF5C5C)
+private val Bg get() = Skins.current.bg
+private val Panel get() = Skins.current.panel
+private val Line get() = Skins.current.line
+private val Sub get() = Skins.current.sub
+private val Accent get() = Skins.current.accent
+private val TextC get() = Skins.current.text
 
 class MainActivity : ComponentActivity() {
     private val snackbar = SnackbarHostState()
@@ -81,7 +83,17 @@ class MainActivity : ComponentActivity() {
         Downloads.rescan() // 앱이 직접 만든 파일은 권한 없이도 찾을 수 있다
         handleIntent(intent)
         setContent {
-            MyMyTheme { AppScreen(state, snackbar) }
+            MyMyTheme {
+                // 라이트 스킨이면 상태 바·내비게이션 바 아이콘을 어둡게
+                val light = Skins.current.light
+                SideEffect {
+                    androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).run {
+                        isAppearanceLightStatusBars = light; isAppearanceLightNavigationBars = light
+                    }
+                    window.decorView.setBackgroundColor(Skins.current.bg.toArgb())
+                }
+                AppScreen(state, snackbar)
+            }
         }
     }
 
@@ -121,20 +133,27 @@ fun hasAudioPermission(ctx: android.content.Context) =
 @Composable
 fun MyMyTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = Accent, onPrimary = Color.White, background = Bg, surface = Bg,
-            surfaceVariant = Panel, onSurface = Color(0xFFE8EAED), onSurfaceVariant = Sub,
-            surfaceContainer = Panel, surfaceContainerHigh = Panel,
-            // 선택된 칩 등(기본 보라색 대신 앱 색상)
-            secondaryContainer = Color(0xFF3A2328), onSecondaryContainer = Color(0xFFFFB4AB),
-        ),
+        colorScheme = Skins.current.let { k ->
+            val base = if (k.light) lightColorScheme() else darkColorScheme()
+            base.copy(
+                primary = k.accent, onPrimary = k.onAccent, background = k.bg, onBackground = k.text, surface = k.bg,
+                surfaceVariant = k.panel, onSurface = k.text, onSurfaceVariant = k.sub,
+                surfaceContainer = k.panel, surfaceContainerHigh = k.panel, surfaceContainerHighest = k.panel,
+                surfaceContainerLow = k.panel, outline = k.line, outlineVariant = k.line,
+                // 선택된 칩 등(기본 보라색 대신 스킨 색)
+                secondaryContainer = k.selected, onSecondaryContainer = k.accent,
+            )
+        },
         content = content,
     )
 }
 
 // ───────────────────────── 상태 ─────────────────────────
 class AppState(private val scope: CoroutineScope, private val snackbar: SnackbarHostState) {
-    var controller by mutableStateOf<MediaController?>(null)
+    /** 재생기(실제 앱: 서비스에 붙은 MediaController, 테스트: ExoPlayer) */
+    var controller by mutableStateOf<Player?>(null)
+    var speed by mutableFloatStateOf(1f)
+    var showNowPlaying by mutableStateOf(false)
     var query by mutableStateOf("")
     var loading by mutableStateOf(false)
     var results by mutableStateOf(listOf<Track>())
@@ -168,7 +187,7 @@ class AppState(private val scope: CoroutineScope, private val snackbar: Snackbar
 
     val current get() = queue.getOrNull(index)
 
-    fun attach(c: MediaController) {
+    fun attach(c: Player) {
         controller = c
         c.addListener(listener)
         sync()
@@ -189,6 +208,7 @@ class AppState(private val scope: CoroutineScope, private val snackbar: Snackbar
         shuffle = c.shuffleModeEnabled
         repeat = c.repeatMode
         position = c.currentPosition
+        speed = c.playbackParameters.speed
         val d = c.duration
         duration = if (d != C.TIME_UNSET && d > 0) d else (current?.duration ?: 0L) * 1000
     }
@@ -320,6 +340,16 @@ class AppState(private val scope: CoroutineScope, private val snackbar: Snackbar
     fun next() { controller?.let { if (it.hasNextMediaItem()) it.seekToNextMediaItem() else toast("대기열 끝") } }
     fun prev() { controller?.seekToPrevious() }
     fun seek(ms: Long) { controller?.seekTo(ms); position = ms }
+    /** 앞뒤로 건너뛰기(곡 범위 안에서) */
+    fun seekBy(deltaMs: Long) {
+        val c = controller ?: return
+        val d = c.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: Long.MAX_VALUE
+        seek((c.currentPosition + deltaMs).coerceIn(0, (d - 500).coerceAtLeast(0)))
+    }
+    fun changeSpeed(f: Float) {
+        controller?.setPlaybackSpeed(f); speed = f
+        toast(if (f == 1f) "보통 속도" else "${f}배속")
+    }
     fun toggleShuffle() { controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled; toast(if (it.shuffleModeEnabled) "셔플 켬" else "셔플 끔") } }
     fun cycleRepeat() {
         val c = controller ?: return
@@ -385,9 +415,11 @@ fun fmt(ms: Long): String {
 @Composable
 fun AppScreen(s: AppState, snackbar: SnackbarHostState) {
     // 재생 위치 갱신: 플레이어가 연결돼 있을 때만 돈다
-    LaunchedEffect(s.controller) {
+    // 재생 중일 때만 위치 갱신(가사 동기화를 위해 0.25초 간격)
+    LaunchedEffect(s.controller, s.isPlaying) {
         val c = s.controller ?: return@LaunchedEffect
-        while (true) { if (c.isPlaying) s.position = c.currentPosition; delay(500) }
+        if (!s.isPlaying) return@LaunchedEffect
+        while (true) { s.position = c.currentPosition; delay(250) }
     }
     LaunchedEffect(Unit) { Downloads.events.collect { s.toast(it) } }
     BackHandler(enabled = s.openList != null) { s.openList = null }
@@ -418,6 +450,7 @@ fun AppScreen(s: AppState, snackbar: SnackbarHostState) {
     s.editing?.let { item -> EditorDialog(s, item) { s.editing = null } }
     if (s.showSettings) SettingsDialog { s.showSettings = false }
     if (s.showEq) EqDialog({ s.showEq = false }, s::toast)
+    if (s.showNowPlaying && s.current != null) NowPlayingScreen(s) { s.showNowPlaying = false }
 }
 
 @Composable
@@ -470,7 +503,7 @@ fun Chip(text: String, onClick: () -> Unit) {
 fun TrackRow(t: Track, highlight: Boolean = false, onClick: () -> Unit, actions: @Composable RowScope.() -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-            .background(if (highlight) Color(0xFF2A1C1F) else Color.Transparent)
+            .background(if (highlight) Skins.current.highlight else Color.Transparent)
             .clickable(onClick = onClick).padding(8.dp, 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -736,7 +769,7 @@ fun LanguageChip(videoId: String) {
             .clickable { open = true }.padding(6.dp, 1.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Translate, null, tint = Accent, modifier = Modifier.size(12.dp))
             Spacer(Modifier.width(3.dp))
-            Text(cur.label, color = Color(0xFFE8EAED), fontSize = 11.sp, maxLines = 1)
+            Text(cur.label, color = TextC, fontSize = 11.sp, maxLines = 1)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             Text("오디오 언어", color = Sub, fontSize = 12.sp, modifier = Modifier.padding(16.dp, 4.dp))
@@ -768,9 +801,10 @@ fun PlayerBar(s: AppState) {
     val t = s.current
     var dragging by remember { mutableStateOf(false) }
     var dragValue by remember { mutableFloatStateOf(0f) }
-    Surface(color = Color(0xFF16181D), tonalElevation = 2.dp) {
+    Surface(color = Skins.current.player, tonalElevation = 2.dp) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(14.dp, 10.dp, 14.dp, 6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.testTag("miniPlayer").clickable(enabled = t != null) { s.showNowPlaying = true },
+                verticalAlignment = Alignment.CenterVertically) {
                 if (t?.isLocalOnly == true) Box(Modifier.size(48.dp).clip(RoundedCornerShape(8.dp)).background(Panel), contentAlignment = Alignment.Center) {
                     Icon(Icons.Filled.MusicNote, null, tint = Sub)
                 } else AsyncImage(model = t?.thumbHq, contentDescription = null, contentScale = ContentScale.Crop,
@@ -811,7 +845,7 @@ fun PlayerBar(s: AppState) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = s::toggleShuffle) { Icon(Icons.Filled.Shuffle, "셔플", tint = if (s.shuffle) Accent else Sub) }
                 IconButton(onClick = s::prev) { Icon(Icons.Filled.SkipPrevious, "이전", modifier = Modifier.size(30.dp)) }
-                Box(Modifier.size(56.dp).clip(CircleShape).background(Color(0xFFE8EAED)).clickable(onClick = s::togglePlay),
+                Box(Modifier.size(56.dp).clip(CircleShape).background(TextC).clickable(onClick = s::togglePlay),
                     contentAlignment = Alignment.Center) {
                     if (s.buffering) CircularProgressIndicator(Modifier.size(26.dp), color = Bg, strokeWidth = 3.dp)
                     else Icon(if (s.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, "재생", tint = Bg, modifier = Modifier.size(32.dp))

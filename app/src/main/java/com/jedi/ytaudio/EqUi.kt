@@ -33,11 +33,11 @@ import androidx.compose.ui.window.DialogProperties
 import kotlin.math.ln
 import kotlin.math.pow
 
-private val QBg = Color(0xFF111317)
-private val QPanel = Color(0xFF1A1D23)
-private val QLine = Color(0xFF2A2E36)
-private val QSub = Color(0xFF9AA0A6)
-private val QAccent = Color(0xFFFF5C5C)
+private val QBg get() = Skins.current.bg
+private val QPanel get() = Skins.current.panel
+private val QLine get() = Skins.current.line
+private val QSub get() = Skins.current.sub
+private val QAccent get() = Skins.current.accent
 
 /**
  * 전체 화면 대화상자 공통 틀.

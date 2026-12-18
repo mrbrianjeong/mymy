@@ -1,0 +1,110 @@
+package com.jedi.ytaudio
+
+import androidx.compose.ui.graphics.Color
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** 가사 파싱·선택, 스킨 명암 검증(일반 JVM) */
+class LyricsTest {
+    /** 유튜브 자동 자막: 앞 줄을 반복하며 굴러가는 형식 */
+    private val autoVtt = """
+WEBVTT
+Kind: captions
+Language: ko
+
+00:00:01.000 --> 00:00:03.000 align:start position:0%
+<c>이런</c><00:00:01.500><c> 밤이면</c>
+
+00:00:03.000 --> 00:00:03.010
+이런 밤이면
+
+00:00:03.010 --> 00:00:06.000
+이런 밤이면
+편지를<00:00:04.000><c> 써요</c>
+
+00:00:06.000 --> 00:00:06.010
+편지를 써요
+
+00:00:06.010 --> 00:00:09.000
+편지를 써요
+[음악]
+""".trimIndent()
+
+    @Test fun vtt_rollingAutoCaptions_dedup() {
+        val l = LyricsRepo.parseVtt(autoVtt)
+        assertEquals(listOf("이런 밤이면", "편지를 써요"), l.map { it.text })
+        assertEquals(listOf(1000L, 3010L), l.map { it.timeMs })
+    }
+
+    @Test fun vtt_manualCaptions_withEntities() {
+        val v = "WEBVTT\n\n1\n00:00:10.500 --> 00:00:12.000\nRock &amp; roll\n\n2\n01:02:03.040 --> 01:02:05.000\n<i>끝</i>\n"
+        val l = LyricsRepo.parseVtt(v)
+        assertEquals(listOf(LyricLine(10_500, "Rock & roll"), LyricLine(3_723_040, "끝")), l)
+    }
+
+    @Test fun lrc_multipleTags_andTwoDigitFraction() {
+        val l = LyricsRepo.parseLrc("[ar:IU]\n[00:27.93] 이 밤 그날의\n[01:02.5][02:10.00]후렴\n")
+        assertEquals(listOf(27_930L, 62_500L, 130_000L), l.map { it.timeMs })
+        assertEquals("후렴", l[2].text)
+    }
+
+    @Test fun indexAt_findsCurrentLine() {
+        val ly = Lyrics(listOf(LyricLine(1000, "a"), LyricLine(5000, "b"), LyricLine(9000, "c")), true, "t")
+        assertEquals(-1, ly.indexAt(500)); assertEquals(0, ly.indexAt(1000)); assertEquals(1, ly.indexAt(8999)); assertEquals(2, ly.indexAt(60_000))
+        assertEquals(-1, ly.copy(synced = false).indexAt(5000))
+    }
+
+    @Test fun lrclib_durationMatch_isSynced_otherwisePlain() {
+        val c = listOf(
+            LyricsRepo.LrcCandidate("밤편지", "아이유", 253.0, "[00:10.00]이 밤 그날의\n[00:15.00]반딧불을", "이 밤 그날의\n반딧불을"),
+            LyricsRepo.LrcCandidate("밤편지 (Live)", "아이유", 300.0, "[00:12.00]live", "live"),
+        )
+        val synced = LyricsRepo.pickLrclib(c, 255)!!
+        assertTrue(synced.synced); assertEquals(10_000L, synced.lines[0].timeMs)
+        val cover = LyricsRepo.pickLrclib(c, 297 + 20)!! // 커버라 길이가 다름 → 시간 없는 가사
+        assertFalse(cover.synced); assertNull(cover.lines[0].timeMs); assertTrue(cover.note!!.contains("직접 스크롤"))
+        assertNull(LyricsRepo.pickLrclib(emptyList(), 200))
+    }
+
+    @Test fun cleanQuery_removesNoise() {
+        assertEquals("존박이 부르는 아이유 밤편지", LyricsRepo.cleanQuery("[COVER] 존박이 부르는 아이유 '밤편지' 커버🌙", "존박 John Park")
+            .replace(" 존박 John Park", ""))
+        assertEquals("Hype Boy piano NewJeans", LyricsRepo.cleanQuery("Hype Boy piano cover (Official Audio)", "NewJeans"))
+    }
+
+    /** 찾는 순서: 사람이 단 한국어 자막 → LRCLIB 시간 가사 → 자동 자막 → LRCLIB 일반 가사 */
+    @Test fun find_prefersManualSubtitle_thenLrclibSynced_thenAuto() {
+        val t = Track("abcdefghijk", "밤편지", "아이유", 253)
+        val vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n하나\n\n00:00:02.000 --> 00:00:03.000\n둘\n\n00:00:03.000 --> 00:00:04.000\n셋\n"
+        val lrcJson = """[{"trackName":"밤편지","artistName":"아이유","duration":253,"syncedLyrics":"[00:01.00]a\n[00:02.00]b","plainLyrics":"a\nb"}]"""
+        LyricsRepo.httpGet = { url -> when { "lrclib" in url -> lrcJson; else -> vtt } }
+
+        LyricsRepo.subtitleSource = { listOf(SubtitleOption("en", false, "u-en"), SubtitleOption("ko", false, "u-ko"), SubtitleOption("ko", true, "u-auto")) }
+        assertEquals("유튜브 자막", LyricsRepo.find(t)!!.source)
+
+        LyricsRepo.subtitleSource = { listOf(SubtitleOption("ko", true, "u-auto")) }
+        assertEquals("LRCLIB", LyricsRepo.find(t)!!.source)
+
+        LyricsRepo.httpGet = { url -> if ("lrclib" in url) "[]" else vtt }
+        assertEquals("유튜브 자동 자막", LyricsRepo.find(t)!!.source)
+
+        LyricsRepo.subtitleSource = { emptyList() }
+        assertNull(LyricsRepo.find(t))
+    }
+
+    @Test fun skins_areReadable() {
+        for (k in Skins.ALL) {
+            assertTrue("${k.name}: 본문 글씨 명암비 ${Skins.contrast(k.text, k.bg)}", Skins.contrast(k.text, k.bg) >= 7.0)
+            assertTrue("${k.name}: 보조 글씨 명암비 ${Skins.contrast(k.sub, k.bg)}", Skins.contrast(k.sub, k.bg) >= 4.5)
+            assertTrue("${k.name}: 카드 위 글씨", Skins.contrast(k.text, k.panel) >= 7.0)
+            assertTrue("${k.name}: 강조색 구분", Skins.contrast(k.accent, k.bg) >= 2.5)
+            assertNotNull(k.onAccent)
+        }
+        // 밝은 강조색(그린) 위에는 어두운 글씨
+        assertEquals(Color(0xFF111111), Skins.ALL.first { it.name == "포레스트 그린" }.onAccent)
+    }
+}

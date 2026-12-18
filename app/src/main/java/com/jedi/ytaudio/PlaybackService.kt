@@ -106,6 +106,14 @@ class PlaybackService : MediaSessionService() {
             }
         })
 
+        SleepTimer.pauseHook = { player.pause() }
+        player.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO || reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) SleepTimer.onTrackEnded()
+            }
+            override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) SleepTimer.onTrackEnded() }
+        })
+
         AudioLang.reloadHook = { id ->
             val cur = player.currentMediaItem
             if (cur != null && cur.mediaId == id) {
@@ -166,6 +174,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         AudioLang.reloadHook = null
+        SleepTimer.pauseHook = null
         persist()
         session?.run {
             player.release()

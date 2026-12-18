@@ -53,10 +53,10 @@ import java.io.File
 import kotlin.math.max
 import kotlin.math.sqrt
 
-private val EBg = Color(0xFF111317)
-private val EPanel = Color(0xFF1A1D23)
-private val ESub = Color(0xFF9AA0A6)
-private val EAccent = Color(0xFFFF5C5C)
+private val EBg get() = Skins.current.bg
+private val EPanel get() = Skins.current.panel
+private val ESub get() = Skins.current.sub
+private val EAccent get() = Skins.current.accent
 
 /** 0.1초 단위 시간 표시 */
 fun fmtPrecise(ms: Long): String {
@@ -231,7 +231,7 @@ fun EditorDialog(s: AppState, item: Downloads.Saved, onClose: () -> Unit) {
                     }) {
                         val w = size.width; val h = size.height
                         val x0 = range.start * w; val x1 = range.endInclusive * w
-                        val sel = if (cutMode) Color(0x33FF5C5C) else Color(0x22FFFFFF)
+                        val sel = if (cutMode) EAccent.copy(alpha = 0.2f) else Skins.current.text.copy(alpha = 0.12f)
                         drawRect(sel, Offset(x0, 0f), Size(x1 - x0, h))
                         val wv = wave
                         if (wv != null) {
@@ -241,13 +241,13 @@ fun EditorDialog(s: AppState, item: Downloads.Saved, onClose: () -> Unit) {
                                 val inSel = x in x0..x1
                                 val kept = if (cutMode) !inSel else inSel
                                 val bh = max(2f, v * h * 0.85f)
-                                drawLine(if (kept) EAccent else Color(0xFF4A4F58), Offset(x, (h - bh) / 2), Offset(x, (h + bh) / 2), strokeWidth = max(1f, bw * 0.6f))
+                                drawLine(if (kept) EAccent else Skins.current.sub.copy(alpha = 0.5f), Offset(x, (h - bh) / 2), Offset(x, (h + bh) / 2), strokeWidth = max(1f, bw * 0.6f))
                             }
                         } else {
-                            drawLine(Color(0xFF4A4F58), Offset(0f, h / 2), Offset(w, h / 2), strokeWidth = 2f)
+                            drawLine(Skins.current.sub.copy(alpha = 0.5f), Offset(0f, h / 2), Offset(w, h / 2), strokeWidth = 2f)
                         }
-                        drawLine(Color.White, Offset(x0, 0f), Offset(x0, h), strokeWidth = 3f)
-                        drawLine(Color.White, Offset(x1, 0f), Offset(x1, h), strokeWidth = 3f)
+                        drawLine(Skins.current.text, Offset(x0, 0f), Offset(x0, h), strokeWidth = 3f)
+                        drawLine(Skins.current.text, Offset(x1, 0f), Offset(x1, h), strokeWidth = 3f)
                         if (duration > 0) {
                             val px = position.toFloat() / duration * w
                             drawLine(Color(0xFF64B5F6), Offset(px, 0f), Offset(px, h), strokeWidth = 2f)
@@ -337,9 +337,9 @@ fun EditorDialog(s: AppState, item: Downloads.Saved, onClose: () -> Unit) {
 @kotlin.OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SectionSlider(range: ClosedFloatingPointRange<Float>, onChange: (ClosedFloatingPointRange<Float>) -> Unit) {
-    val colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = EAccent, inactiveTrackColor = Color(0xFF2A2E36))
+    val colors = SliderDefaults.colors(thumbColor = Skins.current.text, activeTrackColor = EAccent, inactiveTrackColor = Skins.current.line)
     val thumb: @Composable (RangeSliderState) -> Unit = {
-        Box(Modifier.size(20.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color.White))
+        Box(Modifier.size(20.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Skins.current.text))
     }
     RangeSlider(
         value = range, onValueChange = onChange, colors = colors,

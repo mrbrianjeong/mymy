@@ -13,6 +13,7 @@ class App : Application() {
         Downloads.init(this)
         AudioFx.init(this)
         AudioLang.init(this)
+        Skins.init(this)
     }
 }
 

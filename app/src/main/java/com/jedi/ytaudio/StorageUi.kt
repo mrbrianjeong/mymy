@@ -5,6 +5,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -26,10 +29,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
-private val SPanel = Color(0xFF1A1D23)
-private val SSub = Color(0xFF9AA0A6)
-private val SAccent = Color(0xFFFF5C5C)
-private val SBg = Color(0xFF111317)
+private val SPanel get() = Skins.current.panel
+private val SSub get() = Skins.current.sub
+private val SAccent get() = Skins.current.accent
+private val SBg get() = Skins.current.bg
 
 /** 설정 화면: 다운로드/편집본 저장 위치 */
 @Composable
@@ -39,6 +42,10 @@ fun SettingsDialog(onDismiss: () -> Unit) {
         DialogTopBar("설정", onDismiss)
             Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
                 Spacer(Modifier.height(4.dp))
+                Text("스킨", color = SSub, fontSize = 13.sp)
+                Spacer(Modifier.height(6.dp))
+                SkinPicker()
+                Spacer(Modifier.height(16.dp))
                 Text("오디오 언어", color = SSub, fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
                 LanguagePrefRow()
@@ -59,6 +66,39 @@ fun SettingsDialog(onDismiss: () -> Unit) {
             }
     }
     editing?.let { k -> LocationDialog(k) { editing = null } }
+}
+
+/** 스킨 고르기: 배경·강조색 견본 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SkinPicker() {
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(SPanel).padding(14.dp, 12.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Skins.ALL.forEach { k ->
+                val sel = Skins.current.name == k.name
+                Column(
+                    Modifier.width(72.dp).clip(RoundedCornerShape(10.dp)).testTag("skin_${k.name}")
+                        .clickable { Skins.select(k) }.padding(4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(Modifier.size(44.dp).clip(CircleShape).background(k.bg)
+                        .border(if (sel) 3.dp else 1.dp, if (sel) k.accent else SSub.copy(alpha = 0.4f), CircleShape),
+                        contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(18.dp).clip(CircleShape).background(k.accent))
+                    }
+                    Text(k.name, fontSize = 11.sp, maxLines = 2, textAlign = TextAlign.Center, lineHeight = 13.sp,
+                        color = if (sel) SAccent else SSub, modifier = Modifier.padding(top = 4.dp))
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("전체 재생 화면에 앨범 색 사용", fontSize = 14.sp)
+                Text("곡의 표지 색으로 배경이 바뀝니다", color = SSub, fontSize = 12.sp)
+            }
+            Switch(checked = Skins.albumTint, onCheckedChange = { Skins.changeAlbumTint(it) }, modifier = Modifier.testTag("albumTint"))
+        }
+    }
 }
 
 /** 기본 오디오 언어: 유튜브 자동 더빙(다국어 오디오)이 있는 영상에서 어떤 언어로 들을지 */

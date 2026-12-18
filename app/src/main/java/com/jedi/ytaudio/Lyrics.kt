@@ -1,0 +1,180 @@
+package com.jedi.ytaudio
+
+import androidx.compose.runtime.mutableStateMapOf
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.URLEncoder
+import kotlin.math.abs
+
+/** 가사 한 줄. timeMs가 null이면 시간 정보 없는 가사 */
+data class LyricLine(val timeMs: Long?, val text: String)
+
+data class Lyrics(val lines: List<LyricLine>, val synced: Boolean, val source: String, val note: String? = null) {
+    /** 재생 위치에 해당하는 줄(시간 가사만). 첫 줄 전이면 -1 */
+    fun indexAt(positionMs: Long): Int {
+        if (!synced) return -1
+        var lo = 0; var hi = lines.size - 1; var ans = -1
+        while (lo <= hi) {
+            val mid = (lo + hi) / 2
+            if ((lines[mid].timeMs ?: 0) <= positionMs) { ans = mid; lo = mid + 1 } else hi = mid - 1
+        }
+        return ans
+    }
+}
+
+/** 자막/가사 원본 한 개(유튜브 자막 목록 등) */
+data class SubtitleOption(val lang: String, val auto: Boolean, val url: String)
+
+/**
+ * 가사 가져오기.
+ * 1) 유튜브 영상의 자막(사람이 단 자막 → 한국어 우선) — 그 영상의 재생 시간과 정확히 맞는다
+ * 2) LRCLIB(공개 가사 DB, lrclib.net)의 시간 가사 — 곡 길이가 거의 같을 때만 시간 동기
+ * 3) 유튜브 자동 생성 자막
+ * 4) LRCLIB 일반 가사(시간 없음, 손으로 스크롤)
+ */
+object LyricsRepo {
+    sealed class State {
+        data object Loading : State()
+        data class Ready(val lyrics: Lyrics) : State()
+        data object NotFound : State()
+        data class Failed(val message: String) : State()
+    }
+
+    val states = mutableStateMapOf<String, State>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** 테스트·외부에서 바꿔 끼울 수 있는 데이터 원천 */
+    var subtitleSource: (String) -> List<SubtitleOption> = { YouTube.subtitles(it) }
+    var httpGet: (String) -> String? = { url ->
+        HttpDownloader.client.newCall(okhttp3.Request.Builder().url(url).header("User-Agent", "MyMy/1.0 (https://github.com/mrbrianjeong/mymy)").build())
+            .execute().use { r -> if (r.isSuccessful) r.body?.string() else null }
+    }
+
+    fun load(t: Track, force: Boolean = false) {
+        val cur = states[t.id]
+        if (!force && (cur is State.Loading || cur is State.Ready || cur is State.NotFound)) return
+        states[t.id] = State.Loading
+        scope.launch {
+            val st = runCatching { find(t) }.fold({ it?.let { State.Ready(it) } ?: State.NotFound }, { State.Failed(it.message ?: "오류") })
+            withContext(Dispatchers.Main) { states[t.id] = st }
+        }
+    }
+
+    /** 실제 탐색 순서 */
+    fun find(t: Track): Lyrics? {
+        val subs = if (t.isLocalOnly) emptyList() else runCatching { subtitleSource(t.videoId) }.getOrDefault(emptyList())
+        val manual = subs.filter { !it.auto }
+        pickSubtitle(manual)?.let { o -> fromSubtitle(o, auto = false)?.let { return it } }
+
+        val lrc = runCatching { lrclib(t) }.getOrNull()
+        if (lrc != null && lrc.synced) return lrc
+
+        pickSubtitle(subs.filter { it.auto })?.let { o -> fromSubtitle(o, auto = true)?.let { return it } }
+        return lrc
+    }
+
+    fun pickSubtitle(opts: List<SubtitleOption>): SubtitleOption? =
+        opts.firstOrNull { it.lang.startsWith("ko") } ?: opts.firstOrNull()
+
+    private fun fromSubtitle(o: SubtitleOption, auto: Boolean): Lyrics? {
+        val body = httpGet(o.url) ?: return null
+        val lines = parseVtt(body)
+        if (lines.size < 3) return null
+        return Lyrics(lines, synced = true, source = if (auto) "유튜브 자동 자막" else "유튜브 자막",
+            note = if (auto) "자동 생성 자막이라 가사와 다를 수 있습니다" else null)
+    }
+
+    // ───── LRCLIB ─────
+    data class LrcCandidate(val track: String, val artist: String, val durationSec: Double?, val synced: String?, val plain: String?)
+
+    private fun lrclib(t: Track): Lyrics? {
+        val q = cleanQuery(t.title, t.channel)
+        if (q.isBlank()) return null
+        val body = httpGet("https://lrclib.net/api/search?q=" + URLEncoder.encode(q, "UTF-8")) ?: return null
+        val arr = org.json.JSONArray(body)
+        val cands = (0 until arr.length()).map { i ->
+            val o = arr.getJSONObject(i)
+            LrcCandidate(o.optString("trackName"), o.optString("artistName"),
+                if (o.isNull("duration")) null else o.optDouble("duration"),
+                o.optString("syncedLyrics").takeIf { it.isNotBlank() && it != "null" },
+                o.optString("plainLyrics").takeIf { it.isNotBlank() && it != "null" })
+        }
+        return pickLrclib(cands, t.duration)
+    }
+
+    /** 곡 길이가 ±4초 안이면 시간 가사, 아니면 일반 가사(커버는 박자가 달라 시간이 안 맞음) */
+    fun pickLrclib(cands: List<LrcCandidate>, durationSec: Long): Lyrics? {
+        if (cands.isEmpty()) return null
+        if (durationSec > 0) {
+            cands.filter { it.synced != null && it.durationSec != null && abs(it.durationSec - durationSec) <= 4.0 }
+                .minByOrNull { abs(it.durationSec!! - durationSec) }
+                ?.let { c -> parseLrc(c.synced!!).takeIf { it.isNotEmpty() }?.let { return Lyrics(it, true, "LRCLIB", "${c.artist} - ${c.track}") } }
+        }
+        val c = cands.firstOrNull { it.plain != null || it.synced != null } ?: return null
+        val lines = c.plain?.lines()?.map { LyricLine(null, it.trim()) }
+            ?: parseLrc(c.synced!!).map { LyricLine(null, it.text) }
+        return Lyrics(lines, synced = false, source = "LRCLIB",
+            note = "${c.artist} - ${c.track} · 원곡 가사(재생 시간과 맞지 않아 직접 스크롤)")
+    }
+
+    /** "[COVER] 존박이 부르는 아이유 '밤편지' 커버🌙" → "존박이 부르는 아이유 밤편지" 처럼 검색어 정리 */
+    fun cleanQuery(title: String, channel: String): String {
+        var s = title
+            .replace(Regex("""\[[^]]*]|\([^)]*\)|【[^】]*】|<[^>]*>"""), " ")
+            .replace(Regex("""(?i)\b(official|mv|m/v|audio|lyrics?|video|live|cover|ver\.?|version|hd|4k|teaser)\b"""), " ")
+            .replace(Regex("""(커버|가사|라이브|뮤직비디오|공식|풀버전|고음질|노래방)"""), " ")
+            .replace(Regex("""[|/•·~'"’‘“”#🌙✨❤️]"""), " ")
+            .replace(Regex("""\s+"""), " ").trim()
+        if (s.length < 2) s = title
+        val artistLike = channel.replace(Regex("""(?i)\s*(official|vevo|- topic|topic|tv|music|channel|채널)\s*"""), " ").trim()
+        return if (artistLike.isNotBlank() && !s.contains(artistLike, true) && artistLike.length <= 20 && " - " !in s) "$s $artistLike".trim() else s
+    }
+
+    // ───── 파서 ─────
+    private val TS = Regex("""(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{1,3})""")
+    private fun ts(m: MatchResult): Long {
+        val (h, mm, ss, ms) = m.destructured
+        return ((h.toLongOrNull() ?: 0) * 3600 + mm.toLong() * 60 + ss.toLong()) * 1000 + ms.padEnd(3, '0').take(3).toLong()
+    }
+
+    /**
+     * WebVTT → 가사 줄. 유튜브 자동 자막은 앞 줄을 반복하며 굴러가므로(롤링) 각 큐의 마지막 줄만 쓰고
+     * 연속 중복은 버린다. <c>, <00:00:01.000> 같은 태그도 지운다.
+     */
+    fun parseVtt(vtt: String): List<LyricLine> {
+        val out = ArrayList<LyricLine>()
+        val blocks = vtt.replace("\r", "").split(Regex("""\n\s*\n"""))
+        for (b in blocks) {
+            val lines = b.lines()
+            val ti = lines.indexOfFirst { "-->" in it }
+            if (ti < 0) continue
+            val m = TS.find(lines[ti].substringBefore("-->")) ?: continue
+            val text = lines.drop(ti + 1)
+                .map { it.replace(Regex("""<[^>]+>"""), "").replace("&amp;", "&").replace("&nbsp;", " ").replace("&#39;", "'").trim() }
+                .filter { it.isNotEmpty() }
+            val last = text.lastOrNull() ?: continue
+            if (out.lastOrNull()?.text == last) continue
+            out += LyricLine(ts(m), last)
+        }
+        return out.filter { it.text.isNotBlank() && !it.text.matches(Regex("""^\[(음악|Music|박수|Applause)]$""")) }
+    }
+
+    /** LRC "[01:02.34]가사" → 줄(한 줄에 시간이 여러 개면 각각) */
+    fun parseLrc(lrc: String): List<LyricLine> {
+        val out = ArrayList<LyricLine>()
+        val tag = Regex("""\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?]""")
+        for (raw in lrc.lines()) {
+            val tags = tag.findAll(raw).toList()
+            if (tags.isEmpty()) continue
+            val text = raw.substring(tags.last().range.last + 1).trim()
+            for (t in tags) {
+                val (m, s, f) = t.destructured
+                out += LyricLine((m.toLong() * 60 + s.toLong()) * 1000 + (f.ifEmpty { "0" }.padEnd(3, '0').take(3).toLong()), text)
+            }
+        }
+        return out.sortedBy { it.timeMs }
+    }
+}

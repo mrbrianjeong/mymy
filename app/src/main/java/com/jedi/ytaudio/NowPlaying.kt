@@ -1,0 +1,368 @@
+package com.jedi.ytaudio
+
+import android.graphics.drawable.BitmapDrawable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.media3.common.Player
+import androidx.palette.graphics.Palette
+import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val K get() = Skins.current
+
+/** 앨범 아트에서 배경색 뽑기(Palette) */
+private suspend fun albumColor(ctx: android.content.Context, url: String, light: Boolean): Color? = withContext(Dispatchers.IO) {
+    runCatching {
+        val r = ctx.imageLoader.execute(ImageRequest.Builder(ctx).data(url).allowHardware(false).size(96).build())
+        val bmp = ((r as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap ?: return@runCatching null
+        val p = Palette.from(bmp).generate()
+        val argb = if (light) p.getLightMutedColor(p.getDominantColor(0)) else p.getDarkVibrantColor(p.getDarkMutedColor(p.getDominantColor(0)))
+        if (argb == 0) null else Color(argb)
+    }.getOrNull()
+}
+
+/** 전체 화면 재생기 */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun NowPlayingScreen(s: AppState, onClose: () -> Unit) {
+    val t = s.current ?: return
+    val ctx = LocalContext.current
+    var page by rememberSaveable { mutableIntStateOf(0) } // 0 앨범, 1 가사, 2 대기열
+    var tint by remember(t.id) { mutableStateOf<Color?>(null) }
+    LaunchedEffect(t.id, Skins.albumTint, K.light) {
+        tint = if (Skins.albumTint && !t.isLocalOnly) albumColor(ctx, t.thumbHq, K.light) else null
+    }
+    LaunchedEffect(t.id) { LyricsRepo.load(t) }
+
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        val top = (tint ?: K.accent).copy(alpha = if (K.light) 0.35f else 0.55f).compositeOver(K.bg)
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(top, K.bg, K.bg))).testTag("nowPlaying")) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 20.dp).widthIn(max = 640.dp).align(Alignment.TopCenter)) {
+                // 위 줄
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onClose) { Icon(Icons.Filled.KeyboardArrowDown, "닫기", Modifier.size(30.dp)) }
+                    Text("지금 재생 중", Modifier.weight(1f), textAlign = TextAlign.Center, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    TrackMenu(t, s, queueOps = false, extra = listOf(
+                        MenuAction("음향 효과", Icons.Filled.GraphicEq) { s.showEq = true },
+                    ))
+                }
+                // 앨범 / 가사 / 대기열
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+                    listOf("앨범", "가사", "대기열").forEachIndexed { i, n ->
+                        FilterChip(selected = page == i, onClick = { page = i }, label = { Text(n) }, modifier = Modifier.testTag("np_tab_$i"))
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    when (page) {
+                        0 -> AlbumPage(s, t)
+                        1 -> LyricsPage(s, t)
+                        else -> QueuePage(s)
+                    }
+                }
+                Controls(s)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun AlbumPage(s: AppState, t: Track) {
+    val density = LocalDensity.current
+    var drag by remember { mutableFloatStateOf(0f) }
+    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        // 앨범 자켓: 좌우로 밀면 이전/다음 곡
+        Box(
+            Modifier.fillMaxWidth(0.86f).aspectRatio(1f).weight(1f, fill = false)
+                .graphicsOffset(drag)
+                .shadow(16.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)).background(K.panel)
+                .testTag("albumArt")
+                .pointerInput(t.id) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = {
+                            val th = with(density) { 80.dp.toPx() }
+                            if (drag < -th) s.next() else if (drag > th) s.prev()
+                            drag = 0f
+                        },
+                        onDragCancel = { drag = 0f },
+                    ) { _, d -> drag += d }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (t.isLocalOnly) Icon(Icons.Filled.MusicNote, null, tint = K.sub, modifier = Modifier.size(96.dp))
+            else {
+                // 고화질(1280×720) → 없으면 중간 화질. 둘 다 16:9라 가운데를 정사각형으로 자른다
+                var url by remember(t.id) { mutableStateOf("https://i.ytimg.com/vi/${t.videoId}/maxresdefault.jpg") }
+                AsyncImage(model = url, contentDescription = "앨범 자켓", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+                    onError = { if ("maxres" in url) url = t.thumbHq.replace("hqdefault", "mqdefault") })
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(t.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                    modifier = Modifier.basicMarquee().testTag("npTitle"))
+                Text(t.channel, color = K.sub, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (!Downloads.isSaved(t.id)) LanguageChip(t.videoId)
+            }
+            IconButton(onClick = { s.askAdd(listOf(t)) }) { Icon(Icons.Filled.PlaylistAdd, "재생목록에 추가", tint = K.sub) }
+            val fav = s.isFav(t.id)
+            IconButton(onClick = { s.toggleFav(t) }) {
+                Icon(if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, "즐겨찾기", tint = if (fav) K.accent else K.sub)
+            }
+        }
+    }
+}
+
+private fun Modifier.graphicsOffset(dx: Float) = this.then(Modifier.offset { androidx.compose.ui.unit.IntOffset((dx * 0.4f).toInt(), 0) })
+
+/** 가사: 재생에 맞춰 자동으로 내려가고, 손으로 올리고 내릴 수 있으며, 줄을 누르면 그 위치로 */
+@Composable
+private fun LyricsPage(s: AppState, t: Track) {
+    when (val st = LyricsRepo.states[t.id]) {
+        null, LyricsRepo.State.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(18.dp), color = K.accent, strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp)); Text("가사를 찾는 중…", color = K.sub)
+            }
+        }
+        is LyricsRepo.State.Ready -> LyricsList(s, st.lyrics)
+        else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(if (st is LyricsRepo.State.Failed) "가사를 불러오지 못했습니다" else "이 곡의 가사를 찾지 못했습니다", color = K.sub)
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = { LyricsRepo.load(t, force = true) }) { Text("다시 찾기") }
+        }
+    }
+}
+
+@Composable
+private fun LyricsList(s: AppState, ly: Lyrics) {
+    val list = rememberLazyListState()
+    val cur = ly.indexAt(s.position + 250)
+    var userAt by remember { mutableLongStateOf(0L) }       // 마지막으로 손으로 스크롤한 시각
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val follow = ly.synced && now - userAt > 3500
+    val nested = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput) userAt = System.currentTimeMillis()
+                return Offset.Zero
+            }
+        }
+    }
+    LaunchedEffect(cur, follow) {
+        now = System.currentTimeMillis()
+        if (follow && cur >= 0) {
+            val vh = list.layoutInfo.viewportSize.height
+            list.animateScrollToItem(cur + 1, scrollOffset = -(vh / 3))
+        }
+    }
+    LaunchedEffect(userAt) { if (userAt > 0) { delay(3600); now = System.currentTimeMillis() } }
+
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize().nestedScroll(nested).testTag("lyricsList"), state = list,
+            contentPadding = PaddingValues(vertical = 24.dp)) {
+            item {
+                Text(listOfNotNull(ly.source, ly.note).joinToString(" · "), color = K.sub, fontSize = 11.sp,
+                    modifier = Modifier.padding(bottom = 12.dp))
+            }
+            itemsIndexed(ly.lines) { i, line ->
+                val active = i == cur
+                val past = ly.synced && cur >= 0 && i < cur
+                Text(
+                    line.text.ifEmpty { " " },
+                    color = when { active -> K.accent; past -> K.sub; ly.synced -> K.text.copy(alpha = 0.75f); else -> K.text },
+                    fontSize = if (active) 22.sp else 18.sp, lineHeight = if (active) 30.sp else 26.sp,
+                    fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                        .testTag(if (active) "lyric_current" else "lyric_$i")
+                        .clickable(enabled = line.timeMs != null) { s.seek(line.timeMs!!); userAt = 0; now = System.currentTimeMillis() }
+                        .padding(vertical = 6.dp, horizontal = 4.dp),
+                )
+            }
+        }
+        if (ly.synced && !follow) {
+            SuggestionChip(onClick = { userAt = 0; now = System.currentTimeMillis() }, label = { Text("현재 가사로") },
+                modifier = Modifier.align(Alignment.BottomCenter).testTag("lyricsFollow"))
+        }
+    }
+}
+
+@Composable
+private fun QueuePage(s: AppState) {
+    LazyColumn(Modifier.fillMaxSize().testTag("npQueue")) {
+        itemsIndexed(s.queue) { i, q ->
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(if (i == s.index) K.highlight else Color.Transparent)
+                .clickable { s.playAt(i) }.padding(10.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("${i + 1}", color = K.sub, fontSize = 12.sp, modifier = Modifier.width(28.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(q.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (i == s.index) FontWeight.Bold else FontWeight.Normal,
+                        color = if (i == s.index) K.accent else K.text)
+                    Text(q.channel, color = K.sub, fontSize = 12.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+/** 재생 위치·버튼·속도·타이머 */
+@Composable
+private fun Controls(s: AppState) {
+    var dragging by remember { mutableStateOf(false) }
+    var dragValue by remember { mutableFloatStateOf(0f) }
+    val dur = s.duration.coerceAtLeast(1)
+    Column(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+        SeekSlider(
+            value = if (dragging) dragValue else (s.position.toFloat() / dur).coerceIn(0f, 1f), enabled = true,
+            onValueChange = { dragging = true; dragValue = it },
+            onValueChangeFinished = { s.seek((dragValue * dur).toLong()); dragging = false },
+        )
+        Row(Modifier.fillMaxWidth()) {
+            Text(fmt(if (dragging) (dragValue * dur).toLong() else s.position), color = K.sub, fontSize = 12.sp, modifier = Modifier.testTag("npPos"))
+            Spacer(Modifier.weight(1f))
+            Text("-" + fmt((s.duration - s.position).coerceAtLeast(0)), color = K.sub, fontSize = 12.sp)
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = s::toggleShuffle) { Icon(Icons.Filled.Shuffle, "셔플", tint = if (s.shuffle) K.accent else K.sub) }
+            HoldButton(Icons.Filled.SkipPrevious, "이전 곡", onTap = s::prev, onHold = { s.seekBy(-3000) })
+            IconButton(onClick = { s.seekBy(-10_000) }) { Icon(Icons.Filled.Replay10, "10초 뒤로", Modifier.size(28.dp)) }
+            Box(Modifier.size(68.dp).clip(CircleShape).background(K.accent).clickable(onClick = s::togglePlay).testTag("npPlay"),
+                contentAlignment = Alignment.Center) {
+                if (s.buffering) CircularProgressIndicator(Modifier.size(28.dp), color = K.onAccent, strokeWidth = 3.dp)
+                else Icon(if (s.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (s.isPlaying) "일시정지" else "재생",
+                    tint = K.onAccent, modifier = Modifier.size(38.dp))
+            }
+            IconButton(onClick = { s.seekBy(10_000) }) { Icon(Icons.Filled.Forward10, "10초 앞으로", Modifier.size(28.dp)) }
+            HoldButton(Icons.Filled.SkipNext, "다음 곡", onTap = s::next, onHold = { s.seekBy(3000) })
+            IconButton(onClick = s::cycleRepeat) {
+                Icon(if (s.repeat == Player.REPEAT_MODE_ONE) Icons.Filled.RepeatOne else Icons.Filled.Repeat, "반복",
+                    tint = if (s.repeat != Player.REPEAT_MODE_OFF) K.accent else K.sub)
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+            SpeedChip(s)
+            SleepChip()
+            AssistChip(onClick = { s.showEq = true }, label = { Text("음향") },
+                leadingIcon = { Icon(Icons.Filled.GraphicEq, null, Modifier.size(16.dp), tint = if (AudioFx.state.enabled) K.accent else K.sub) })
+        }
+    }
+}
+
+/** 누르면 onTap, 0.4초 이상 누르고 있으면 손을 뗄 때까지 onHold 반복(빨리 감기/되감기) */
+@Composable
+fun HoldButton(icon: ImageVector, desc: String, onTap: () -> Unit, onHold: () -> Unit) {
+    val tap by rememberUpdatedState(onTap)
+    val hold by rememberUpdatedState(onHold)
+    val scope = rememberCoroutineScope()
+    var holding by remember { mutableStateOf(false) }
+    Box(
+        Modifier.size(48.dp).clip(CircleShape).background(if (holding) K.accent.copy(alpha = 0.2f) else Color.Transparent)
+            .semantics { contentDescription = desc; role = Role.Button; onClick(desc) { tap(); true } }
+            .testTag("hold_$desc")
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown()
+                    var held = false
+                    val job = scope.launch {
+                        delay(400); held = true; holding = true
+                        while (true) { hold(); delay(200) }
+                    }
+                    waitForUpOrCancellation()
+                    job.cancel(); holding = false
+                    if (!held) tap()
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, null, Modifier.size(34.dp)) }
+}
+
+@Composable
+private fun SpeedChip(s: AppState) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        AssistChip(onClick = { open = true }, label = { Text(if (s.speed == 1f) "1.0x" else "${s.speed}x") },
+            leadingIcon = { Icon(Icons.Filled.Speed, null, Modifier.size(16.dp), tint = if (s.speed != 1f) K.accent else K.sub) },
+            modifier = Modifier.testTag("speedChip"))
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { f ->
+                DropdownMenuItem(text = { Text((if (f == 1f) "1.0x (보통)" else "${f}x") + if (s.speed == f) "  ✓" else "") },
+                    modifier = Modifier.testTag("speed_$f"), onClick = { open = false; s.changeSpeed(f) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun SleepChip() {
+    var open by remember { mutableStateOf(false) }
+    // 남은 시간 표시를 1초마다 갱신
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(SleepTimer.endAt) { while (SleepTimer.endAt > 0) { delay(1000); tick++ } }
+    Box {
+        AssistChip(onClick = { open = true }, label = { Text(SleepTimer.label().also { tick }) },
+            leadingIcon = { Icon(Icons.Filled.Bedtime, null, Modifier.size(16.dp), tint = if (SleepTimer.active) K.accent else K.sub) },
+            modifier = Modifier.testTag("sleepChip"))
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            listOf(15, 30, 45, 60, 90).forEach { m ->
+                DropdownMenuItem(text = { Text("${m}분 뒤 멈춤") }, modifier = Modifier.testTag("sleep_$m"),
+                    onClick = { open = false; SleepTimer.start(m) })
+            }
+            DropdownMenuItem(text = { Text("이 곡이 끝나면 멈춤") }, modifier = Modifier.testTag("sleep_eot"),
+                onClick = { open = false; SleepTimer.startEndOfTrack() })
+            if (SleepTimer.active) DropdownMenuItem(text = { Text("타이머 끄기") }, modifier = Modifier.testTag("sleep_off"),
+                onClick = { open = false; SleepTimer.cancel() })
+        }
+    }
+}
