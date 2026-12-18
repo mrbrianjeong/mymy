@@ -110,7 +110,7 @@ class TrimmerDeviceTest {
         val out = export(asset("tone_aac_frag.m4a"), TrimPlan.of(false, 0, 6000, 10_000, 0, 2000))
         val mid = rms(out, 1000, 2000)
         val end = rms(out, 5800, 5950)
-        assertTrue("가운데는 소리가 있어야 함: $mid", mid > 0.1)
+        assertTrue("가운데는 소리가 있어야 함: $mid", mid > 0.01) // 테스트 음은 ffmpeg 기본 크기(1/8)×0.5
         assertTrue("끝은 거의 안 들려야 함: 끝 $end / 가운데 $mid", end < mid * 0.2)
     }
 

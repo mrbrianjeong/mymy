@@ -13,8 +13,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.assertIsOn
-import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.media3.test.utils.robolectric.ShadowMediaCodecConfig
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -64,8 +64,8 @@ class EditEntryTest {
         compose.onNodeWithContentDescription("구간 편집").performClick(); compose.waitForIdle()
         assertEquals(saved, st.editing)
         compose.onNodeWithTag("editorDialog").assertExists()
-        compose.onNodeWithTag("fadeOut").performScrollTo().assertIsOn()   // 끝 페이드 아웃은 기본으로 켬
-        compose.onNodeWithTag("fadeIn").assertIsOff()
+        compose.onNodeWithTag("fadeOut").performScrollTo().assertIsSelected()   // 끝 페이드 아웃은 기본으로 켬
+        compose.onNodeWithTag("fadeIn").assertIsNotSelected()
         compose.onNodeWithTag("editName").performScrollTo().assertExists()
         captureScreenRoboImage("build/screenshots/60_editor_options.png")
     }

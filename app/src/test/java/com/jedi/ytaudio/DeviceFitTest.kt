@@ -125,10 +125,10 @@ class DeviceFitTest {
         }
         compose.waitForIdle()
         val w = dialogView(); applyBars(w)
+        assertInSafeArea("구간 편집 제목", compose.onNodeWithText("구간 편집").fetchSemanticsNode(), w) // 스크롤 전
         compose.onNodeWithText("새 파일로 저장").performScrollTo(); compose.waitForIdle()
         captureScreenRoboImage("$out/32_s24u_editor.png")
         assertInSafeArea("새 파일로 저장", compose.onNodeWithText("새 파일로 저장").fetchSemanticsNode(), w)
-        assertInSafeArea("구간 편집 제목", compose.onNodeWithText("구간 편집").fetchSemanticsNode(), w)
     }
 
     @Test
