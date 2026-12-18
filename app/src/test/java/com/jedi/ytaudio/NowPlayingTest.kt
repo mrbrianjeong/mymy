@@ -79,7 +79,10 @@ class NowPlayingTest {
         settle()
     }
 
-    @After fun tearDown() { player.release(); SleepTimer.cancel(); SleepTimer.pauseHook = null }
+    @After fun tearDown() {
+        player.release(); SleepTimer.cancel(); SleepTimer.pauseHook = null
+        SleepTimer.clock = { android.os.SystemClock.elapsedRealtime() }
+    }
 
     private fun settle(ms: Long = 600) {
         var t = 0L
@@ -145,6 +148,7 @@ class NowPlayingTest {
         var scheduled = -1L
         SleepTimer.schedule = { scheduled = it }   // 실제 15분을 기다리지 않고 예약 내용만 확인
         SleepTimer.unschedule = {}
+        SleepTimer.clock = { 1_000_000L }   // 테스트 중 시계가 흘러가도 남은 시간 표시는 고정
         open()
         compose.onNodeWithTag("sleepChip").performClick(); settle()
         compose.onNodeWithTag("sleep_15").assertExists()
