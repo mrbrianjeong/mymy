@@ -21,19 +21,22 @@ object SleepTimer {
 
     private val handler by lazy { Handler(Looper.getMainLooper()) }
     private val fire = Runnable { trigger() }
+    /** 예약/취소 방법(테스트에서 바꿔 끼움) */
+    var schedule: (Long) -> Unit = { handler.postDelayed(fire, it) }
+    var unschedule: () -> Unit = { handler.removeCallbacks(fire) }
 
     val active get() = endAt > 0 || endOfTrack
 
     fun start(minutes: Int) {
         cancel()
         endAt = clock() + minutes * 60_000L
-        handler.postDelayed(fire, minutes * 60_000L)
+        schedule(minutes * 60_000L)
     }
 
     fun startEndOfTrack() { cancel(); endOfTrack = true }
 
     fun cancel() {
-        handler.removeCallbacks(fire)
+        unschedule()
         endAt = 0; endOfTrack = false
     }
 
@@ -48,7 +51,8 @@ object SleepTimer {
         else -> "취침 타이머"
     }
 
-    private fun trigger() {
+    /** 예약된 시각이 됐을 때(테스트에서 직접 호출 가능) */
+    fun trigger() {
         pauseHook?.invoke()
         endAt = 0; endOfTrack = false
     }

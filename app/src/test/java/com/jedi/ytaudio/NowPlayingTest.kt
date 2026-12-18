@@ -142,12 +142,21 @@ class NowPlayingTest {
     }
 
     @Test fun sleepTimer_minutes_and_endOfTrack() {
+        var scheduled = -1L
+        SleepTimer.schedule = { scheduled = it }   // 실제 15분을 기다리지 않고 예약 내용만 확인
+        SleepTimer.unschedule = {}
         open()
         compose.onNodeWithTag("sleepChip").performClick(); settle()
         compose.onNodeWithTag("sleep_15").assertExists()
         compose.onNodeWithTag("sleep_15").tapMenuItem(); settle()
         assertTrue("타이머 설정됨: endAt=${SleepTimer.endAt} active=${SleepTimer.active} clock=${SleepTimer.clock()}", SleepTimer.endAt > 0)
+        assertEquals("15분 뒤로 예약", 15 * 60_000L, scheduled)
         assertTrue("남은 시간 표시: ${SleepTimer.label()}", SleepTimer.label().startsWith("14:") || SleepTimer.label() == "15:00")
+        var timedPause = false
+        SleepTimer.pauseHook = { timedPause = true }
+        SleepTimer.trigger()
+        assertTrue("시간이 되면 멈춤", timedPause)
+        assertFalse(SleepTimer.active)
         compose.onNodeWithTag("sleepChip").performClick(); settle()
         compose.onNodeWithTag("sleep_eot").tapMenuItem(); settle()
         assertTrue(SleepTimer.endOfTrack)
