@@ -226,12 +226,13 @@ class NowPlayingTest {
 
         // 숫자 누르면 원래대로
         compose.onNodeWithTag("syncLabel").performClick(); settle(1200)
+        compose.onNodeWithTag("syncLabel").assertTextEquals("0.0초")
         assertEquals(0L, LyricsRepo.offsetOf(songs[0], a))
         compose.onNodeWithTag("lyric_current", useUnmergedTree = true).assertTextEquals("가사 3번째 줄")
 
-        // 출처 바꾸기
-        compose.onNodeWithTag("lyricsSource").performClick(); settle()
-        compose.onNodeWithTag("lysrc_1").tapMenuItem(); settle(1200)
+        // 출처 바꾸기: 버튼(자막 / 가사)이 바로 보인다
+        compose.onNodeWithTag("lysrc_0", useUnmergedTree = true).assertExists()
+        compose.onNodeWithTag("lysrc_1").performClick(); settle(1200)
         compose.onNodeWithTag("lyric_current", useUnmergedTree = true).assertTextEquals("원곡 가사 3번째 줄")
         assertEquals("LRCLIB", (LyricsRepo.states[songs[0].id] as LyricsRepo.State.Ready).lyrics.source)
     }

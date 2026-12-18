@@ -139,6 +139,21 @@ Language: ko
         assertEquals("https://www.youtube.com/api/timedtext?v=x&lang=ko", asked[1])
     }
 
+    /** 가사와 자막을 모두 가져와 고를 수 있게: CC 여러 언어 + 자동 자막 + LRCLIB */
+    @Test fun findAll_returnsLyricsAndAllSubtitles() {
+        val vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n하나\n\n00:00:02.000 --> 00:00:03.000\n둘\n\n00:00:03.000 --> 00:00:04.000\n셋\n"
+        val lrcJson = """[{"trackName":"LOVE ATTACK","artistName":"RESCENE","duration":190,"syncedLyrics":"[00:01.00]a\n[00:02.00]b","plainLyrics":"a\nb"}]"""
+        val asked = ArrayList<String>()
+        LyricsRepo.httpGet = { url -> asked += url; if ("lrclib" in url) (if ("track_name" in url) lrcJson else "[]") else vtt }
+        LyricsRepo.captionSource = { emptyList() }
+        LyricsRepo.subtitleSource = { listOf(SubtitleOption("en", false, "u-en"), SubtitleOption("ko", false, "u-ko"), SubtitleOption("ja", false, "u-ja"), SubtitleOption("ko", true, "u-auto")) }
+        val all = LyricsRepo.findAll(Track("abcdefghijk", "RESCENE (리센느) - 'LOVE ATTACK' Stage @ 2026 AAA", "스타뉴스 STARNEWS", 213))
+        assertEquals(listOf("CC 한국어", "자동 자막", "CC 영어", "CC 일본어", "가사 (시간 없음)", "가사 · 원곡 시간"), all.map { it.chip })
+        // 무대 정보를 지운 검색어, 가수/곡명으로 다시 찾기
+        assertTrue(asked.any { "q=RESCENE+-+LOVE+ATTACK" in it })
+        assertTrue(asked.any { "track_name=LOVE+ATTACK&artist_name=RESCENE" in it })
+    }
+
     @Test fun cleanQuery_removesNoise() {
         assertEquals("존박이 부르는 아이유 밤편지", LyricsRepo.cleanQuery("[COVER] 존박이 부르는 아이유 '밤편지' 커버🌙", "존박 John Park")
             .replace(" 존박 John Park", ""))

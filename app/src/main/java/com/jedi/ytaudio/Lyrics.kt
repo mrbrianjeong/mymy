@@ -14,9 +14,28 @@ import kotlin.math.abs
 /** 가사 한 줄. timeMs가 null이면 시간 정보 없는 가사 */
 data class LyricLine(val timeMs: Long?, val text: String)
 
-data class Lyrics(val lines: List<LyricLine>, val synced: Boolean, val source: String, val note: String? = null) {
+data class Lyrics(val lines: List<LyricLine>, val synced: Boolean, val source: String, val note: String? = null, val lang: String? = null) {
     /** 출처 이름(목록·싱크 저장용) */
-    val label get() = source + (if (synced) "" else " (시간 없음)") + (if (note?.startsWith("원곡 시간") == true) " · 원곡 시간" else "")
+    val label get() = source + (lang?.let { " ($it)" } ?: "") + (if (synced) "" else " (시간 없음)") + (if (note?.startsWith("원곡 시간") == true) " · 원곡 시간" else "")
+    /** 화면의 짧은 버튼 이름 */
+    val chip get() = when {
+        source == "유튜브 자막" -> "CC " + langName(lang)
+        source == "유튜브 자동 자막" -> "자동 자막"
+        note?.startsWith("원곡 시간") == true -> "가사 · 원곡 시간"
+        !synced -> "가사 (시간 없음)"
+        source == "LRCLIB" -> "가사"
+        else -> source
+    }
+    companion object {
+        fun langName(l: String?) = when {
+            l == null -> ""
+            l.startsWith("ko") -> "한국어"; l.startsWith("en") -> "영어"; l.startsWith("ja") -> "일본어"
+            l.startsWith("zh") -> "중국어"; l.startsWith("es") -> "스페인어"; l.startsWith("de") -> "독일어"
+            l.startsWith("fr") -> "프랑스어"; l.startsWith("pt") -> "포르투갈어"; l.startsWith("vi") -> "베트남어"
+            l.startsWith("th") -> "태국어"; l.startsWith("id") -> "인도네시아어"
+            else -> l
+        }
+    }
     /** 재생 위치에 해당하는 줄(시간 가사만). 첫 줄 전이면 -1 */
     fun indexAt(positionMs: Long): Int {
         if (!synced) return -1
@@ -116,30 +135,36 @@ object LyricsRepo {
             if (t.isLocalOnly) emptyList() else runCatching { captionSource(t.videoId) }.getOrDefault(emptyList())
                 .also { notes += "앱 방식 자막 목록 ${it.size}개" + langs(it) + (YtCaptions.lastNote.takeIf { n -> n.isNotBlank() }?.let { n -> " [$n]" } ?: "") }
         }
-        fun get(auto: Boolean): Lyrics? {
-            pickSubtitle(subs.filter { it.auto == auto })?.let { o ->
+        fun get(auto: Boolean, lang: String?): Lyrics? {
+            fun pick(l: List<SubtitleOption>) = l.filter { it.auto == auto }.let { c -> if (lang == null) pickSubtitle(c) else c.firstOrNull { it.lang == lang } }
+            val kind = if (auto) "자동" else "CC"
+            pick(subs)?.let { o ->
                 runCatching { fromSubtitle(o, auto, httpGet) }.getOrNull()?.let { return it }
-                notes += (if (auto) "자동" else "CC") + " 자막(${o.lang}) 내용 비어 있음 → 앱 방식으로 다시"
+                notes += "$kind 자막(${o.lang}) 내용 비어 있음 → 앱 방식으로 다시"
             }
-            pickSubtitle(app.filter { it.auto == auto })?.let { o ->
+            pick(app)?.let { o ->
                 runCatching { fromSubtitle(o, auto, captionDownload) }.getOrNull()?.let { return it }
-                notes += (if (auto) "자동" else "CC") + " 자막(${o.lang}) 앱 방식도 실패"
+                notes += "$kind 자막(${o.lang}) 앱 방식도 실패"
             }
             return null
         }
-        val manual = get(false)
-        val auto = get(true)
+        // 사람이 단 자막(CC): 한국어 먼저, 다른 언어도 최대 3개까지 모두
+        val manualLangs = (subs + (if (subs.none { !it.auto }) app else emptyList())).filter { !it.auto }.map { it.lang }.distinct()
+            .sortedBy { if (it.startsWith("ko")) 0 else if (it.startsWith("en")) 1 else 2 }.take(3)
+        val manuals = manualLangs.mapNotNull { get(false, it) }
+        val auto = get(true, null)
         val lrc = runCatching { lrclibAll(t) }.getOrDefault(emptyList())
         val strict = lrc.firstOrNull { it.synced && it.note?.startsWith("원곡 시간") != true }
         val rest = lrc.filter { it !== strict }
         val live = looksLive(t.title)
         val out = ArrayList<Lyrics>()
-        manual?.let(out::add)
+        manuals.firstOrNull()?.let(out::add)
         if (strict != null && !live) out += strict
         auto?.let(out::add)
         if (strict != null && live) out += strict
+        out += manuals.drop(1)
         out += rest
-        notes += "LRCLIB ${lrc.size}개"
+        notes += "LRCLIB 가사 ${lrc.size}개"
         diag[t.id] = notes.joinToString(" · ")
         return out.distinctBy { it.label + it.lines.size }
     }
@@ -160,26 +185,46 @@ object LyricsRepo {
         val body = fetch(o.url) ?: return null
         val lines = parseCaptions(body)
         if (lines.size < 3) return null
-        return Lyrics(lines, synced = true, source = if (auto) "유튜브 자동 자막" else "유튜브 자막",
+        return Lyrics(lines, synced = true, source = if (auto) "유튜브 자동 자막" else "유튜브 자막", lang = o.lang.ifBlank { null },
             note = if (auto) "자동 생성 자막이라 가사와 다를 수 있습니다" else null)
     }
 
     // ───── LRCLIB ─────
     data class LrcCandidate(val track: String, val artist: String, val durationSec: Double?, val synced: String?, val plain: String?)
 
-    private fun lrclibAll(t: Track): List<Lyrics> {
+    /** LRCLIB 검색 주소들(앞에서부터 시도, 결과가 나오면 멈춤) */
+    fun lrclibUrls(t: Track): List<String> {
+        fun enc(x: String) = URLEncoder.encode(x, "UTF-8")
         val q = cleanQuery(t.title, t.channel)
-        if (q.isBlank()) return emptyList()
-        val body = httpGet("https://lrclib.net/api/search?q=" + URLEncoder.encode(q, "UTF-8")) ?: return emptyList()
+        val title = cleanQuery(t.title, "")
+        val out = ArrayList<String>()
+        if (q.isNotBlank()) out += "https://lrclib.net/api/search?q=" + enc(q)
+        // "가수 - 곡" 형태면 곡명/가수로 따로
+        title.split(" - ", limit = 2).takeIf { it.size == 2 && it.all { p -> p.isNotBlank() } }?.let { (a, b) ->
+            out += "https://lrclib.net/api/search?track_name=" + enc(b.trim()) + "&artist_name=" + enc(a.trim())
+            out += "https://lrclib.net/api/search?q=" + enc(b.trim())
+        }
+        if (title.isNotBlank() && title != q) out += "https://lrclib.net/api/search?q=" + enc(title)
+        return out.distinct()
+    }
+
+    private fun lrclibAll(t: Track): List<Lyrics> {
+        for (u in lrclibUrls(t)) {
+            val c = runCatching { httpGet(u)?.let(::parseLrclib) }.getOrNull().orEmpty()
+            if (c.isNotEmpty()) return lrclibOptions(c, t.duration)
+        }
+        return emptyList()
+    }
+
+    private fun parseLrclib(body: String): List<LrcCandidate> {
         val arr = org.json.JSONArray(body)
-        val cands = (0 until arr.length()).map { i ->
+        return (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
             LrcCandidate(o.optString("trackName"), o.optString("artistName"),
                 if (o.isNull("duration")) null else o.optDouble("duration"),
                 o.optString("syncedLyrics").takeIf { it.isNotBlank() && it != "null" },
                 o.optString("plainLyrics").takeIf { it.isNotBlank() && it != "null" })
-        }
-        return lrclibOptions(cands, t.duration)
+        }.filter { it.synced != null || it.plain != null }
     }
 
     /** 첫 번째 LRCLIB 가사(테스트·호환용) */
@@ -214,13 +259,14 @@ object LyricsRepo {
     fun cleanQuery(title: String, channel: String): String {
         var s = title
             .replace(Regex("""\[[^]]*]|\([^)]*\)|【[^】]*】|<[^>]*>"""), " ")
-            .replace(Regex("""(?i)\b(official|mv|m/v|audio|lyrics?|video|live|cover|ver\.?|version|hd|4k|teaser)\b"""), " ")
-            .replace(Regex("""(커버|가사|라이브|뮤직비디오|공식|풀버전|고음질|노래방)"""), " ")
+            .replace(Regex("""\s@.*$"""), " ") // "… @ 2026 AAA" 같은 무대 정보
+            .replace(Regex("""(?i)\b(official|mv|m/v|audio|lyrics?|video|live|cover|ver\.?|version|hd|4k|teaser|stage|special|performance|fancam|focus|full|clip)\b"""), " ")
+            .replace(Regex("""(커버|가사|라이브|뮤직비디오|공식|풀버전|고음질|노래방|무대|직캠|교차편집|스페셜|최초공개|컴백)"""), " ")
             .replace(Regex("""[|/•·~'"’‘“”#🌙✨❤️]"""), " ")
             .replace(Regex("""\s+"""), " ").trim()
         if (s.length < 2) s = title
         val artistLike = channel.replace(Regex("""(?i)\s*(official|vevo|- topic|topic|tv|music|channel|채널)\s*"""), " ").trim()
-        return if (artistLike.isNotBlank() && !s.contains(artistLike, true) && artistLike.length <= 20 && " - " !in s) "$s $artistLike".trim() else s
+        return if (channel.isNotBlank() && artistLike.isNotBlank() && !s.contains(artistLike, true) && artistLike.length <= 20 && " - " !in s) "$s $artistLike".trim() else s
     }
 
     // ───── 파서 ─────

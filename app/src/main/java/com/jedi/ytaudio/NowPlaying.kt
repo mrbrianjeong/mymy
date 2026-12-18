@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -262,38 +263,35 @@ private fun LyricsList(s: AppState, t: Track, st: LyricsRepo.State.Ready) {
     }
 }
 
-/** 가사 위 줄: 출처 고르기 + 싱크(빠르게/느리게) */
+/** 가사 위: 가사·자막 출처를 버튼으로 바로 고르기 + 싱크(빠르게/느리게) */
 @Composable
 private fun LyricsHeader(s: AppState, t: Track, st: LyricsRepo.State.Ready, offset: Long) {
     val ly = st.lyrics
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            var open by remember { mutableStateOf(false) }
-            Box(Modifier.weight(1f)) {
-                AssistChip(onClick = { open = true }, label = { Text(ly.label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp) },
-                    trailingIcon = { Icon(Icons.Filled.ArrowDropDown, null, Modifier.size(18.dp)) },
-                    modifier = Modifier.testTag("lyricsSource"))
-                DropdownMenu(open, { open = false }) {
-                    st.all.forEachIndexed { i, o ->
-                        DropdownMenuItem(text = { Text(o.label + if (o == ly) "  ✓" else "") }, modifier = Modifier.testTag("lysrc_$i"),
-                            onClick = { open = false; LyricsRepo.choose(t, o) })
-                    }
-                    DropdownMenuItem(text = { Text("다시 찾기") }, modifier = Modifier.testTag("lysrc_reload"),
-                        onClick = { open = false; LyricsRepo.load(t, force = true) })
-                    LyricsRepo.diag[t.id]?.let { Text(it, color = K.sub, fontSize = 11.sp, modifier = Modifier.widthIn(max = 300.dp).padding(12.dp, 6.dp)) }
+            LazyRow(Modifier.weight(1f).testTag("lyricsSources"), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                itemsIndexed(st.all) { i, o ->
+                    FilterChip(selected = o == ly, onClick = { LyricsRepo.choose(t, o) }, label = { Text(o.chip, fontSize = 12.sp, maxLines = 1) },
+                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = K.accent.copy(alpha = 0.22f), selectedLabelColor = K.accent),
+                        modifier = Modifier.testTag("lysrc_$i"))
                 }
             }
-            if (ly.synced) {
-                // 가사가 노래보다 먼저 나오면 '늦게', 늦게 나오면 '빠르게'
-                TextButton(onClick = { LyricsRepo.setOffset(t, ly, offset - 500) }, modifier = Modifier.testTag("syncEarlier"),
-                    contentPadding = PaddingValues(horizontal = 8.dp)) { Text("빠르게", fontSize = 12.sp) }
-                Text(if (offset == 0L) "싱크 0초" else "%+.1f초".format(offset / 1000.0), color = if (offset == 0L) K.sub else K.accent,
-                    fontSize = 12.sp, modifier = Modifier.testTag("syncLabel").clickable { LyricsRepo.setOffset(t, ly, 0) }.padding(4.dp))
-                TextButton(onClick = { LyricsRepo.setOffset(t, ly, offset + 500) }, modifier = Modifier.testTag("syncLater"),
-                    contentPadding = PaddingValues(horizontal = 8.dp)) { Text("느리게", fontSize = 12.sp) }
+            IconButton(onClick = { LyricsRepo.load(t, force = true) }, modifier = Modifier.testTag("lysrc_reload")) {
+                Icon(Icons.Filled.Refresh, "가사·자막 다시 찾기", tint = K.sub)
             }
         }
-        val hint = if (ly.synced) "가사가 노래와 어긋나면 지금 부르는 줄을 길게 누르세요 · 싱크 숫자를 누르면 원래대로" else null
+        if (ly.synced) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("싱크", color = K.sub, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))
+            Spacer(Modifier.weight(1f))
+            // 가사가 노래보다 먼저 나오면 '늦게', 늦게 나오면 '빠르게'
+            TextButton(onClick = { LyricsRepo.setOffset(t, ly, offset - 500) }, modifier = Modifier.testTag("syncEarlier"),
+                contentPadding = PaddingValues(horizontal = 8.dp)) { Text("◀ 빠르게", fontSize = 12.sp) }
+            Text(if (offset == 0L) "0.0초" else "%+.1f초".format(offset / 1000.0), color = if (offset == 0L) K.sub else K.accent,
+                fontSize = 12.sp, modifier = Modifier.testTag("syncLabel").clickable { LyricsRepo.setOffset(t, ly, 0) }.padding(6.dp))
+            TextButton(onClick = { LyricsRepo.setOffset(t, ly, offset + 500) }, modifier = Modifier.testTag("syncLater"),
+                contentPadding = PaddingValues(horizontal = 8.dp)) { Text("느리게 ▶", fontSize = 12.sp) }
+        }
+        val hint = if (ly.synced) "어긋나면 지금 부르는 줄을 길게 누르세요 · 싱크 숫자를 누르면 원래대로" else null
         listOfNotNull(ly.note, hint).forEach {
             Text(it, color = K.sub, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp))
         }
