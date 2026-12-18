@@ -290,7 +290,7 @@ class AppState(private val scope: CoroutineScope, private val snackbar: Snackbar
     }
 
     // ── 재생 제어 ──
-    private fun go(c: MediaController) {
+    private fun go(c: Player) {
         if (c.playbackState == Player.STATE_IDLE) c.prepare()
         c.play()
     }
