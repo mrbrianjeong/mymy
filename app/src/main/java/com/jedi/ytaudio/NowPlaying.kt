@@ -263,6 +263,53 @@ private fun LyricsList(s: AppState, t: Track, st: LyricsRepo.State.Ready) {
     }
 }
 
+/** 가사·자막 파일로 저장(TXT/LRC/SRT), 복사, 공유 */
+@Composable
+private fun LyricsSaveButton(s: AppState, t: Track, ly: Lyrics, offset: Long) {
+    var open by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    fun toast(m: String) = android.widget.Toast.makeText(ctx, m, android.widget.Toast.LENGTH_LONG).show()
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.testTag("lyricsSave")) {
+            Icon(Icons.Filled.Download, "가사·자막 저장", tint = K.sub)
+        }
+        DropdownMenu(open, { open = false }) {
+            Text("'${ly.chip}' 저장", color = K.sub, fontSize = 12.sp, modifier = Modifier.padding(14.dp, 6.dp))
+            LyricsExport.formatsFor(ly).forEach { f ->
+                DropdownMenuItem(text = { Text(f.label) }, modifier = Modifier.testTag("lysave_${f.name}"),
+                    leadingIcon = { Icon(Icons.Filled.Description, null) },
+                    onClick = {
+                        open = false
+                        scope.launch {
+                            runCatching { withContext(s.io) { LyricsExport.save(t, ly, offset, f) } }
+                                .onSuccess { s.lastLyricsSave = it; toast("저장했어요: $it") }
+                                .onFailure { toast("저장 실패: ${it.message}") }
+                        }
+                    })
+            }
+            HorizontalDivider()
+            DropdownMenuItem(text = { Text("가사 복사") }, modifier = Modifier.testTag("lysave_copy"),
+                leadingIcon = { Icon(Icons.Filled.ContentCopy, null) },
+                onClick = {
+                    open = false
+                    val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText(t.title, LyricsExport.render(t, ly, offset, LyricsExport.Format.TXT)))
+                    toast("가사를 복사했어요")
+                })
+            DropdownMenuItem(text = { Text("공유") }, modifier = Modifier.testTag("lysave_share"),
+                leadingIcon = { Icon(Icons.Filled.Share, null) },
+                onClick = {
+                    open = false
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(android.content.Intent.EXTRA_SUBJECT, t.title)
+                        .putExtra(android.content.Intent.EXTRA_TEXT, LyricsExport.render(t, ly, offset, LyricsExport.Format.TXT))
+                    runCatching { ctx.startActivity(android.content.Intent.createChooser(send, "가사 공유").addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                })
+        }
+    }
+}
+
 /** 가사 위: 가사·자막 출처를 버튼으로 바로 고르기 + 싱크(빠르게/느리게) */
 @Composable
 private fun LyricsHeader(s: AppState, t: Track, st: LyricsRepo.State.Ready, offset: Long) {
@@ -279,6 +326,7 @@ private fun LyricsHeader(s: AppState, t: Track, st: LyricsRepo.State.Ready, offs
             IconButton(onClick = { LyricsRepo.load(t, force = true) }, modifier = Modifier.testTag("lysrc_reload")) {
                 Icon(Icons.Filled.Refresh, "가사·자막 다시 찾기", tint = K.sub)
             }
+            LyricsSaveButton(s, t, ly, offset)
         }
         if (ly.synced) Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("싱크", color = K.sub, fontSize = 12.sp, modifier = Modifier.padding(start = 4.dp))

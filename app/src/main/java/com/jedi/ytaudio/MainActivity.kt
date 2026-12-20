@@ -167,6 +167,8 @@ class AppState(private val scope: CoroutineScope, private val snackbar: Snackbar
     val home = HomeState(scope, this)
     /** 지금 검색 결과가 어디서 왔나(검색어 또는 채널·재생목록 링크) → '홈에 추가' */
     var resultsSource by mutableStateOf<String?>(null)
+    /** 마지막으로 저장한 가사 파일 위치(확인용) */
+    var lastLyricsSave by mutableStateOf<String?>(null)
 
     var queue by mutableStateOf(listOf<Track>())
     var index by mutableIntStateOf(-1)

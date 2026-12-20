@@ -168,6 +168,41 @@ object Storage {
         return Uri.fromFile(f)
     }
 
+    /**
+     * 가사·자막 같은 글 파일 저장. 다운로드 저장 위치로 '폴더 직접 선택'을 했으면 그 폴더에,
+     * 아니면 기기의 Download/MyMy/가사 폴더(파일 앱에서 바로 보임)에 저장한다.
+     * @return (파일 주소, 사람이 읽는 위치)
+     */
+    fun writeText(name: String, mime: String, text: String): Pair<Uri, String> {
+        val tmp = File.createTempFile("lyrics", ".txt", ctx.cacheDir)
+        try {
+            tmp.writeText(text, Charsets.UTF_8)
+            val t = get(Kind.DOWNLOAD)
+            if (t is Target.Tree && treeAccessible(t)) return writeTree(Uri.parse(t.uri), name, tmp) to (describe(t) + "/" + name)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = ctx.contentResolver
+                val rel = Environment.DIRECTORY_DOWNLOADS + "/MyMy/가사"
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, rel)
+                    put(MediaStore.MediaColumns.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY), values)
+                    ?: error("저장 위치를 만들 수 없습니다")
+                try {
+                    resolver.openOutputStream(uri)!!.use { os -> tmp.inputStream().use { it.copyTo(os) } }
+                    values.clear(); values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                } catch (e: Exception) { resolver.delete(uri, null, null); throw e }
+                return uri to "$rel/$name"
+            }
+            val dir = File(ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "MyMy/가사").apply { mkdirs() }
+            val f = File(dir, name); tmp.copyTo(f, overwrite = true)
+            return Uri.fromFile(f) to f.absolutePath
+        } finally { tmp.delete() }
+    }
+
     /** 저장된 파일 삭제(MediaStore·폴더 선택·앱 폴더 모두 처리) */
     fun delete(uri: Uri) {
         runCatching {

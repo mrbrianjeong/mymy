@@ -237,6 +237,30 @@ class NowPlayingTest {
         assertEquals("LRCLIB", (LyricsRepo.states[songs[0].id] as LyricsRepo.State.Ready).lyrics.source)
     }
 
+    /** 가사 저장 버튼: 형식 메뉴 → 파일 이름·내용(싱크 보정 반영)이 저장소로 */
+    @Test fun lyrics_saveAsTxt_and_srt() {
+        val lines = (0 until 6).map { LyricLine(it * 5000L, "가사 ${it + 1}번째 줄") }
+        val a = Lyrics(lines, synced = true, source = "유튜브 자막", lang = "ko")
+        LyricsRepo.states[songs[0].id] = LyricsRepo.State.Ready(a, listOf(a))
+        val saved = ArrayList<Triple<String, String, String>>()
+        LyricsExport.writer = { n, m, t -> saved += Triple(n, m, t); "Download/MyMy/가사/$n" }
+        open()
+        compose.onNodeWithTag("np_tab_1").performClick(); settle()
+        repeat(2) { compose.onNodeWithTag("syncLater").performClick(); settle(200) }
+        compose.onNodeWithTag("lyricsSave").performClick(); settle()
+        captureScreenRoboImage("$out/79_lyrics_save_menu.png")
+        compose.onNodeWithTag("lysave_TXT").tapMenuItem(); settle(1000)
+        compose.onNodeWithTag("lyricsSave").performClick(); settle()
+        compose.onNodeWithTag("lysave_SRT").tapMenuItem(); settle(1000)
+        assertEquals(2, saved.size)
+        assertTrue(saved[0].first.endsWith(" - 자막(CC 한국어).txt"))
+        assertTrue(saved[0].third.contains("가사 1번째 줄\n가사 2번째 줄"))
+        assertEquals("application/x-subrip", saved[1].second)
+        assertTrue("싱크 +1초 반영", saved[1].third.startsWith("1\n00:00:01,000 --> 00:00:05,000\n가사 1번째 줄"))
+        assertEquals("Download/MyMy/가사/" + saved[1].first, st.lastLyricsSave)
+        LyricsExport.writer = { n, m, t -> Storage.writeText(n, m, t).second }
+    }
+
     @Test fun lyrics_notFound_showsRetry() {
         LyricsRepo.states[songs[0].id] = LyricsRepo.State.NotFound
         open()
