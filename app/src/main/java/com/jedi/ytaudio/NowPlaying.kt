@@ -269,7 +269,8 @@ private fun LyricsSaveButton(s: AppState, t: Track, ly: Lyrics, offset: Long) {
     var open by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    fun toast(m: String) = android.widget.Toast.makeText(ctx, m, android.widget.Toast.LENGTH_LONG).show()
+    // 저장은 다른 스레드에서 끝날 수 있으므로 알림은 항상 화면 스레드에서
+    fun toast(m: String) { android.os.Handler(android.os.Looper.getMainLooper()).post { android.widget.Toast.makeText(ctx, m, android.widget.Toast.LENGTH_LONG).show() } }
     Box {
         IconButton(onClick = { open = true }, modifier = Modifier.testTag("lyricsSave")) {
             Icon(Icons.Filled.Download, "가사·자막 저장", tint = K.sub)
