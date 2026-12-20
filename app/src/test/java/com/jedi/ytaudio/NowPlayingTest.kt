@@ -256,7 +256,7 @@ class NowPlayingTest {
         assertTrue(saved[0].first.endsWith(" - 자막(CC 한국어).txt"))
         assertTrue(saved[0].third.contains("가사 1번째 줄\n가사 2번째 줄"))
         assertEquals("application/x-subrip", saved[1].second)
-        assertTrue("싱크 +1초 반영", saved[1].third.startsWith("1\n00:00:01,000 --> 00:00:05,000\n가사 1번째 줄"))
+        assertTrue("싱크 +1초 반영", saved[1].third.startsWith("1\n00:00:01,000 --> 00:00:06,000\n가사 1번째 줄"))
         assertEquals("Download/MyMy/가사/" + saved[1].first, st.lastLyricsSave)
         LyricsExport.writer = { n, m, t -> Storage.writeText(n, m, t).second }
     }
